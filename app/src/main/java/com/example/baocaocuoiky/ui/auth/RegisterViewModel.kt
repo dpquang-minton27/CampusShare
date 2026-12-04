@@ -1,0 +1,81 @@
+package com.example.baocaocuoiky.ui.auth
+
+import androidx.lifecycle.LiveData
+import androidx.lifecycle.MutableLiveData
+import androidx.lifecycle.ViewModel
+import com.example.baocaocuoiky.data.repository.UserRepository
+import com.example.baocaocuoiky.data.model.User
+
+sealed class RegisterResult {
+    object Success : RegisterResult()
+    data class Error(val field: String, val message: String) : RegisterResult()
+}
+
+class RegisterViewModel(
+    private val userRepository: UserRepository = UserRepository()
+) : ViewModel() {
+    
+    private val _registerResult = MutableLiveData<RegisterResult>()
+    val registerResult: LiveData<RegisterResult> = _registerResult
+    
+    fun register(
+        fullName: String,
+        studentId: String,
+        email: String,
+        phone: String,
+        password: String,
+        confirmPassword: String
+    ) {
+        // Validation
+        if (fullName.trim().isEmpty()) {
+            _registerResult.value = RegisterResult.Error("fullName", "Vui lòng nhập họ và tên")
+            return
+        }
+        if (studentId.trim().isEmpty()) {
+            _registerResult.value = RegisterResult.Error("studentId", "Vui lòng nhập mã số sinh viên")
+            return
+        }
+        
+        val emailLower = email.trim().lowercase()
+        if (!emailLower.endsWith("@sv.ute.udn.vn")) {
+            _registerResult.value = RegisterResult.Error("email", "Vui lòng dùng email sinh viên (@sv.ute.udn.vn)")
+            return
+        }
+        
+        if (userRepository.findUserByStudentIdOrEmail(emailLower) != null ||
+            userRepository.findUserByStudentIdOrEmail(studentId.trim()) != null) {
+            _registerResult.value = RegisterResult.Error("email", "Tài khoản hoặc MSSV này đã được đăng ký")
+            return
+        }
+        
+        if (phone.trim().length < 9) {
+            _registerResult.value = RegisterResult.Error("phone", "Vui lòng nhập số điện thoại hợp lệ")
+            return
+        }
+        if (password.length < 6) {
+            _registerResult.value = RegisterResult.Error("password", "Mật khẩu phải từ 6 ký tự trở lên")
+            return
+        }
+        if (password != confirmPassword) {
+            _registerResult.value = RegisterResult.Error("confirmPassword", "Mật khẩu xác nhận không khớp")
+            return
+        }
+        
+        // Create user
+        val prefix = if (studentId.length >= 2) studentId.take(2) else "24"
+        val newUser = User(
+            userId = "u_${System.currentTimeMillis()}",
+            fullName = fullName.trim(),
+            studentId = studentId.trim(),
+            className = "${prefix}KTPM01",
+            email = emailLower,
+            phone = phone.trim(),
+            zaloPhone = phone.trim(),
+            greenPoints = 50,
+            role = "STUDENT"
+        )
+        
+        userRepository.register(newUser, password)
+        _registerResult.value = RegisterResult.Success
+    }
+}
