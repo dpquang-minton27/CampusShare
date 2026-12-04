@@ -24,5 +24,5 @@ data class ExchangeRequest(
     val message: String = "",
     var requestStatus: String = RequestStatus.PENDING,
     val createdAt: Long = System.currentTimeMillis(),
-    val rejectReason: String = ""
+    var rejectReason: String = ""
 )

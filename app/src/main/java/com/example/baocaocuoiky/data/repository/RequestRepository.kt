@@ -31,11 +31,15 @@ class RequestRepository {
         AppDataStore.cancelRequest(requestId)
     }
     
-    fun rejectRequest(requestId: String) {
-        AppDataStore.rejectRequest(requestId)
+    fun rejectRequest(requestId: String, reason: String) {
+        AppDataStore.rejectRequest(requestId, reason)
     }
     
-    fun acceptRequest(requestId: String): Boolean {
-        return AppDataStore.acceptRequest(requestId)
+    fun acceptRequest(postId: String, requestId: String) {
+        AppDataStore.acceptRequest(postId, requestId)
+    }
+    
+    fun getRequestsByPostId(postId: String): List<ExchangeRequest> {
+        return AppDataStore.requests.filter { it.postId == postId }
     }
 }

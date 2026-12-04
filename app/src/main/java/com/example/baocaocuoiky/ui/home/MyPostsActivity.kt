@@ -6,14 +6,13 @@ import android.os.Bundle
 import android.view.View
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.viewModels
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.example.baocaocuoiky.R
-import com.example.baocaocuoiky.data.local.AppDataStore
 import com.example.baocaocuoiky.data.local.SessionManager
 import com.example.baocaocuoiky.data.model.Post
-import com.example.baocaocuoiky.data.model.PostStatus
 import com.example.baocaocuoiky.databinding.ActivityMyPostsBinding
 import com.example.baocaocuoiky.ui.detail.PostDetailActivity
 import com.example.baocaocuoiky.ui.detail.RequestsActivity
@@ -21,6 +20,7 @@ import com.example.baocaocuoiky.ui.detail.RequestsActivity
 class MyPostsActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityMyPostsBinding
+    private val viewModel: MyPostsViewModel by viewModels()
     private lateinit var adapter: MyPostAdapter
     private var selectedTab = 0 // 0: Đang hiển thị, 1: Chờ duyệt, 2: Đã hoàn tất
 
@@ -28,6 +28,22 @@ class MyPostsActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         binding = ActivityMyPostsBinding.inflate(layoutInflater)
         setContentView(binding.root)
+
+        // Setup observer
+        viewModel.postsState.observe(this) { state ->
+            binding.tvTabActiveCount.text = state.activePosts.size.toString()
+            binding.tvTabPendingCount.text = state.pendingPosts.size.toString()
+            binding.tvTabCompletedCount.text = state.completedPosts.size.toString()
+            
+            val showing = when (selectedTab) {
+                0 -> state.activePosts
+                1 -> state.pendingPosts
+                else -> state.completedPosts
+            }
+            
+            adapter.updateData(showing)
+            binding.tvEmptyMyPosts.visibility = if (showing.isEmpty()) View.VISIBLE else View.GONE
+        }
 
         binding.btnBack.setOnClickListener { finish() }
 
@@ -63,17 +79,29 @@ class MyPostsActivity : AppCompatActivity() {
         binding.tabActive.setOnClickListener { switchTab(0) }
         binding.tabPending.setOnClickListener { switchTab(1) }
         binding.tabCompleted.setOnClickListener { switchTab(2) }
+        
+        // Initial load
+        val uid = SessionManager.getCurrentUser(this)?.userId
+        if (uid != null) {
+            viewModel.loadMyPosts(uid)
+        }
     }
 
     override fun onResume() {
         super.onResume()
-        refreshList()
+        val uid = SessionManager.getCurrentUser(this)?.userId
+        if (uid != null) {
+            viewModel.loadMyPosts(uid)
+        }
     }
 
     private fun switchTab(tabIndex: Int) {
         selectedTab = tabIndex
         updateTabStyles()
-        refreshList()
+        val uid = SessionManager.getCurrentUser(this)?.userId
+        if (uid != null) {
+            viewModel.loadMyPosts(uid)
+        }
     }
 
     private fun updateTabStyles() {
@@ -99,43 +127,17 @@ class MyPostsActivity : AppCompatActivity() {
         }
     }
 
-    private fun refreshList() {
-        val uid = SessionManager.getCurrentUser(this)?.userId ?: return
-        val myAll = AppDataStore.posts.filter { it.ownerId == uid }
-
-        val activeList = myAll.filter { it.postStatus == PostStatus.AVAILABLE }
-        val completedList = myAll.filter {
-            it.postStatus == PostStatus.TAKEN || it.postStatus == PostStatus.EXCHANGED
-        }
-        val pendingList = myAll.filter {
-            it.postStatus != PostStatus.AVAILABLE &&
-                it.postStatus != PostStatus.TAKEN &&
-                it.postStatus != PostStatus.EXCHANGED
-        }
-
-        binding.tvTabActiveCount.text = activeList.size.toString()
-        binding.tvTabPendingCount.text = pendingList.size.toString()
-        binding.tvTabCompletedCount.text = completedList.size.toString()
-
-        val showing = when (selectedTab) {
-            0 -> activeList
-            1 -> pendingList
-            else -> completedList
-        }
-
-        adapter.updateData(showing)
-        binding.tvEmptyMyPosts.visibility = if (showing.isEmpty()) View.VISIBLE else View.GONE
-    }
-
     private fun confirmDeletePost(post: Post) {
         AlertDialog.Builder(this)
             .setTitle("Xóa bài đăng?")
             .setMessage("Bạn chắc chắn muốn xóa \"${post.title}\" không?")
             .setNegativeButton("Hủy", null)
             .setPositiveButton("Xóa") { _, _ ->
-                AppDataStore.adminDeletePost(post.postId)
-                Toast.makeText(this, "Đã xóa bài đăng!", Toast.LENGTH_SHORT).show()
-                refreshList()
+                val uid = SessionManager.getCurrentUser(this)?.userId
+                if (uid != null) {
+                    viewModel.deletePost(post.postId, uid)
+                    Toast.makeText(this, "Đã xóa bài đăng!", Toast.LENGTH_SHORT).show()
+                }
             }
             .show()
     }

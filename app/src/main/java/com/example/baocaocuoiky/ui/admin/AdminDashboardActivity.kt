@@ -9,11 +9,11 @@ import android.text.TextWatcher
 import android.view.View
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.viewModels
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.example.baocaocuoiky.R
-import com.example.baocaocuoiky.data.local.AppDataStore
 import com.example.baocaocuoiky.data.local.SessionManager
 import com.example.baocaocuoiky.data.model.Post
 import com.example.baocaocuoiky.data.model.PostStatus
@@ -24,6 +24,7 @@ import com.example.baocaocuoiky.ui.auth.LoginActivity
 class AdminDashboardActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityAdminDashboardBinding
+    private val viewModel: AdminViewModel by viewModels()
     private lateinit var postAdapter: AdminPostAdapter
     private lateinit var userAdapter: AdminUserAdapter
 
@@ -35,6 +36,24 @@ class AdminDashboardActivity : AppCompatActivity() {
         binding = ActivityAdminDashboardBinding.inflate(layoutInflater)
         setContentView(binding.root)
 
+        // Setup observers
+        viewModel.stats.observe(this) { stats ->
+            binding.tvStatTotalPosts.text = stats.totalPosts.toString()
+            binding.tvStatPending.text = stats.pendingPosts.toString()
+            binding.tvStatStudents.text = stats.totalStudents.toString()
+            binding.tvStatCompleted.text = stats.completedPosts.toString()
+        }
+        
+        viewModel.posts.observe(this) { posts ->
+            postAdapter.updateData(posts)
+            updateEmptyState()
+        }
+        
+        viewModel.users.observe(this) { users ->
+            userAdapter.updateData(users)
+            updateEmptyState()
+        }
+
         postAdapter = AdminPostAdapter(
             items = emptyList(),
             onOpenDetail = { post ->
@@ -43,18 +62,16 @@ class AdminDashboardActivity : AppCompatActivity() {
                 })
             },
             onApprove = { post ->
-                AppDataStore.adminApprovePost(post.postId)
+                viewModel.approvePost(post.postId)
                 Toast.makeText(this, "Đã duyệt bài \"${post.title}\"", Toast.LENGTH_SHORT).show()
-                refreshUI()
             },
             onDelete = { post -> showRejectDialog(post) }
         )
 
         userAdapter = AdminUserAdapter(emptyList()) { user ->
-            val lockedNow = AppDataStore.adminToggleLockUser(user.userId)
+            val lockedNow = viewModel.toggleLockUser(user.userId)
             val msg = if (lockedNow) "Đã khóa tài khoản ${user.fullName}" else "Đã mở khóa ${user.fullName}"
             Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
-            refreshUI()
         }
 
         binding.rvAdminList.layoutManager = LinearLayoutManager(this)
@@ -85,14 +102,19 @@ class AdminDashboardActivity : AppCompatActivity() {
             finish()
         }
 
+        // Initial load
+        viewModel.loadPosts()
+        viewModel.loadUsers()
         switchMainTab(0)
     }
 
     override fun onResume() {
         super.onResume()
+        viewModel.loadPosts()
+        viewModel.loadUsers()
         refreshUI()
     }
-
+    
     private fun switchMainTab(tab: Int) {
         mainTab = tab
         subFilter = 0
@@ -130,60 +152,31 @@ class AdminDashboardActivity : AppCompatActivity() {
     }
 
     private fun refreshUI() {
-        val allPosts = AppDataStore.posts
-        val students = AppDataStore.registeredAccounts.map { it.first }.filter { it.role != "ADMIN" }
-        val pendingPosts = allPosts.filter { it.postStatus == PostStatus.PENDING }
-        val completedCount = allPosts.count {
-            it.postStatus == PostStatus.TAKEN || it.postStatus == PostStatus.EXCHANGED
+        val query = binding.edtAdminSearch.text?.toString()?.trim()?.lowercase().orEmpty()
+        
+        if (mainTab == 0) {
+            viewModel.filterPosts(subFilter, query)
+        } else {
+            viewModel.filterUsers(subFilter, query)
         }
-
-        // Cập nhật 4 thẻ thống kê
-        binding.tvStatTotalPosts.text = allPosts.size.toString()
-        binding.tvStatPending.text = pendingPosts.size.toString()
-        binding.tvStatStudents.text = students.size.toString()
-        binding.tvStatCompleted.text = completedCount.toString()
-
-        // Cập nhật style 3 nút lọc ngang
+        
+        // Update filter pill styles
         stylePill(binding.pillFilter1, subFilter == 0)
         stylePill(binding.pillFilter2, subFilter == 1)
         stylePill(binding.pillFilter3, subFilter == 2)
-
-        val query = binding.edtAdminSearch.text.toString().trim().lowercase()
-
+        
+        updateEmptyState()
+    }
+    
+    private fun updateEmptyState() {
         if (mainTab == 0) {
-            binding.pillFilter1.text = "Chờ duyệt (${pendingPosts.size})"
-            binding.pillFilter2.text = "Tất cả (${allPosts.size})"
-            binding.pillFilter3.text = "Đang hiển thị"
-
-            val byFilter = when (subFilter) {
-                0 -> pendingPosts
-                1 -> allPosts
-                else -> allPosts.filter { it.postStatus == PostStatus.AVAILABLE }
-            }
-            val result = byFilter.filter {
-                query.isEmpty() || it.title.lowercase().contains(query) || it.ownerName.lowercase().contains(query)
-            }
-            postAdapter.updateData(result)
-            binding.tvAdminEmpty.visibility = if (result.isEmpty()) View.VISIBLE else View.GONE
+            val posts = viewModel.posts.value.orEmpty()
+            binding.rvAdminList.visibility = if (posts.isEmpty()) View.GONE else View.VISIBLE
+            binding.tvAdminEmpty.visibility = if (posts.isEmpty()) View.VISIBLE else View.GONE
         } else {
-            val lockedUsers = students.filter { it.isLocked }
-            binding.pillFilter1.text = "Tất cả (${students.size})"
-            binding.pillFilter2.text = "Đang hoạt động"
-            binding.pillFilter3.text = "Đã khóa (${lockedUsers.size})"
-
-            val byFilter = when (subFilter) {
-                0 -> students
-                1 -> students.filter { !it.isLocked }
-                else -> lockedUsers
-            }
-            val result = byFilter.filter {
-                query.isEmpty() ||
-                    it.fullName.lowercase().contains(query) ||
-                    it.studentId.lowercase().contains(query) ||
-                    it.className.lowercase().contains(query)
-            }
-            userAdapter.updateData(result)
-            binding.tvAdminEmpty.visibility = if (result.isEmpty()) View.VISIBLE else View.GONE
+            val users = viewModel.users.value.orEmpty()
+            binding.rvAdminList.visibility = if (users.isEmpty()) View.GONE else View.VISIBLE
+            binding.tvAdminEmpty.visibility = if (users.isEmpty()) View.VISIBLE else View.GONE
         }
     }
 
@@ -213,7 +206,7 @@ class AdminDashboardActivity : AppCompatActivity() {
             val note = dialogBinding.edtCustomReason.text.toString().trim()
             val finalReason = if (note.isNotEmpty()) "$selectedText ($note)" else selectedText
 
-            AppDataStore.adminDeletePost(post.postId)
+            viewModel.deletePost(post.postId)
             Toast.makeText(this, "Đã gỡ bài: $finalReason", Toast.LENGTH_LONG).show()
             dialog.dismiss()
             refreshUI()

@@ -8,12 +8,12 @@ import android.text.Editable
 import android.text.TextWatcher
 import android.view.View
 import android.widget.Toast
+import androidx.activity.viewModels
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.bumptech.glide.Glide
 import com.example.baocaocuoiky.R
-import com.example.baocaocuoiky.data.local.AppDataStore
 import com.example.baocaocuoiky.data.local.SessionManager
 import com.example.baocaocuoiky.data.model.*
 import com.example.baocaocuoiky.databinding.ActivityPostDetailBinding
@@ -29,6 +29,7 @@ class PostDetailActivity : AppCompatActivity() {
     }
 
     private lateinit var binding: ActivityPostDetailBinding
+    private val viewModel: PostDetailViewModel by viewModels()
     private var postId: String = ""
     private var galleryUrls: List<String> = emptyList()
     private var galleryIndex: Int = 0
@@ -52,14 +53,38 @@ class PostDetailActivity : AppCompatActivity() {
         pendingAutoRequest = savedInstanceState == null &&
             intent.getBooleanExtra(EXTRA_OPEN_REQUEST_DIALOG, false)
 
+        // Setup observers
+        val currentUser = SessionManager.getCurrentUser(this)
+        if (currentUser != null) {
+            viewModel.loadPost(postId, currentUser.userId)
+        }
+        
+        viewModel.post.observe(this) { post ->
+            if (post != null && currentUser != null) {
+                displayPost(post, currentUser)
+            }
+        }
+        
+        viewModel.isFavorite.observe(this) { isFav ->
+            updateFavoriteIcon(isFav)
+        }
+        
+        viewModel.myRequest.observe(this) { request ->
+            if (currentUser != null) {
+                val post = viewModel.post.value
+                if (post != null) {
+                    updateRequestUI(post, request, currentUser)
+                }
+            }
+        }
+
         binding.btnBack.setOnClickListener { finish() }
         binding.btnShare.setOnClickListener { sharePost() }
         binding.btnFavorite.setOnClickListener {
-            val saved = AppDataStore.toggleFavorite(postId)
-            updateFavoriteIcon(saved)
+            viewModel.toggleFavorite(postId)
             Toast.makeText(
                 this,
-                if (saved) "\u0110\u00e3 l\u01b0u v\u00e0o danh s\u00e1ch y\u00eau th\u00edch" else "\u0110\u00e3 b\u1ecf y\u00eau th\u00edch",
+                if (viewModel.isFavorite.value == true) "Đã lưu vào danh sách yêu thích" else "Đã bỏ yêu thích",
                 Toast.LENGTH_SHORT
             ).show()
         }
@@ -74,7 +99,10 @@ class PostDetailActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
-        renderPost()
+        val currentUser = SessionManager.getCurrentUser(this)
+        if (currentUser != null) {
+            viewModel.loadPost(postId, currentUser.userId)
+        }
     }
 
     private fun updateFavoriteIcon(isFavorite: Boolean) {
@@ -86,16 +114,7 @@ class PostDetailActivity : AppCompatActivity() {
             if (isFavorite) "B\u1ecf y\u00eau th\u00edch" else "Y\u00eau th\u00edch"
     }
 
-    private fun renderPost() {
-        val currentUser = SessionManager.getCurrentUser(this) ?: return
-        val post = AppDataStore.posts.firstOrNull { it.postId == postId }
-        if (post == null) {
-            Toast.makeText(this, "B\u00e0i \u0111\u0103ng kh\u00f4ng c\u00f2n t\u1ed3n t\u1ea1i!", Toast.LENGTH_SHORT).show()
-            finish()
-            return
-        }
-
-        updateFavoriteIcon(AppDataStore.favoritePostIds.contains(post.postId))
+    private fun displayPost(post: Post, currentUser: User) {
         binding.tvTitle.text = post.title
         binding.tvCategory.text = post.categoryName
         binding.tvCondition.text = "T\u00ecnh tr\u1ea1ng: M\u1edbi ${post.conditionPercent}%"
@@ -149,7 +168,6 @@ class PostDetailActivity : AppCompatActivity() {
         galleryUrls = (listOf(post.imageUrl) + post.imageUrls).filter { it.isNotBlank() }.distinct()
         galleryIndex = 0
         showGalleryImage()
-        setupActionButtons(post, currentUser)
         maybeOpenFavoriteRequestDialog(post, currentUser)
     }
 
@@ -159,9 +177,7 @@ class PostDetailActivity : AppCompatActivity() {
         if (!pendingAutoRequest) return
         pendingAutoRequest = false
         val isOwnPost = post.ownerId == currentUser.userId
-        val alreadyRequested = AppDataStore.requests.any {
-            it.postId == post.postId && it.requesterId == currentUser.userId
-        }
+        val alreadyRequested = viewModel.myRequest.value != null
         if (!isOwnPost && !alreadyRequested && post.postStatus == PostStatus.AVAILABLE) {
             showSendRequestDialog(post, currentUser)
         }
@@ -180,7 +196,7 @@ class PostDetailActivity : AppCompatActivity() {
     }
 
     private fun sharePost() {
-        val post = AppDataStore.posts.firstOrNull { it.postId == postId } ?: return
+        val post = viewModel.post.value ?: return
         val text = buildString {
             append(post.title)
             append("\n")
@@ -225,14 +241,12 @@ class PostDetailActivity : AppCompatActivity() {
         } else null
     }
 
-    private fun setupActionButtons(post: Post, currentUser: User) {
-        val isOwner = post.ownerId == currentUser.userId
-        val myRequest = AppDataStore.requests.firstOrNull {
-            it.postId == post.postId && it.requesterId == currentUser.userId
-        }
+    private fun updateRequestUI(post: Post, myRequest: ExchangeRequest?, currentUser: User) {
         binding.btnSecondaryAction.visibility = View.GONE
         binding.tvRequestStatusBanner.visibility = View.GONE
         showSendIcon(false)
+
+        val isOwner = post.ownerId == currentUser.userId
 
         if (isOwner) {
             binding.tvRequestStatusBanner.visibility = View.VISIBLE
@@ -258,12 +272,11 @@ class PostDetailActivity : AppCompatActivity() {
                         binding.btnSecondaryAction.visibility = View.VISIBLE
                         binding.btnSecondaryAction.text = "H\u1ee7y y\u00eau c\u1ea7u"
                         binding.btnSecondaryAction.setOnClickListener {
-                            AppDataStore.cancelRequest(myRequest.requestId)
+                            viewModel.cancelRequest(myRequest.requestId)
                             Toast.makeText(this, "\u0110\u00e3 h\u1ee7y y\u00eau c\u1ea7u!", Toast.LENGTH_SHORT).show()
-                            renderPost()
                         }
                         binding.btnPrimaryAction.isEnabled = false
-                        binding.btnPrimaryAction.text = "\u0110ANG CH\u1edc DUY\u1ec6T"
+                        binding.btnPrimaryAction.text = "\u0110ANG CH\u1ecc DUY\u1ec6T"
                     }
                     RequestStatus.ACCEPTED -> {
                         binding.tvRequestStatusBanner.text =
@@ -327,14 +340,13 @@ class PostDetailActivity : AppCompatActivity() {
             })
             positiveBtn.setOnClickListener {
                 val msg = dialogBinding.edtRequestMessage.text.toString().trim()
-                val created = AppDataStore.sendRequest(post, currentUser, msg)
-                if (created != null) {
-                    Toast.makeText(this, "\u0110\u00e3 g\u1eedi y\u00eau c\u1ea7u th\u00e0nh c\u00f4ng!", Toast.LENGTH_SHORT).show()
-                    dialog.dismiss()
-                    renderPost()
+                val request = viewModel.sendRequest(post, currentUser, msg)
+                if (request != null) {
+                    Toast.makeText(this, "Đã gửi yêu cầu thành công!", Toast.LENGTH_SHORT).show()
                 } else {
-                    Toast.makeText(this, "Kh\u00f4ng th\u1ec3 g\u1eedi y\u00eau c\u1ea7u cho b\u00e0i \u0111\u0103ng n\u00e0y.", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, "Không thể gửi yêu cầu", Toast.LENGTH_SHORT).show()
                 }
+                dialog.dismiss()
             }
         }
         dialog.show()

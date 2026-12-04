@@ -6,11 +6,11 @@ import android.view.View
 import android.widget.Toast
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import com.bumptech.glide.Glide
 import com.example.baocaocuoiky.R
-import com.example.baocaocuoiky.data.local.AppDataStore
 import com.example.baocaocuoiky.data.local.SessionManager
 import com.example.baocaocuoiky.data.model.Post
 import com.example.baocaocuoiky.data.model.PostType
@@ -23,6 +23,7 @@ class EditPostActivity : AppCompatActivity() {
     }
 
     private lateinit var binding: ActivityEditPostBinding
+    private val viewModel: EditPostViewModel by viewModels()
     private lateinit var postId: String
     private var imageUrl: String = ""
     private var isExchange: Boolean = false
@@ -52,12 +53,32 @@ class EditPostActivity : AppCompatActivity() {
             finish()
             return
         }
-        val post = AppDataStore.posts.firstOrNull { it.postId == postId }
-        val uid = SessionManager.getCurrentUser(this)?.userId
-        if (post == null || uid == null || post.ownerId != uid) {
-            Toast.makeText(this, "Không thể chỉnh sửa bài đăng này", Toast.LENGTH_SHORT).show()
-            finish()
-            return
+
+        viewModel.loadPost(postId)
+        
+        viewModel.post.observe(this) { post ->
+            if (post == null) {
+                Toast.makeText(this, "Không thể chỉnh sửa bài đăng này", Toast.LENGTH_SHORT).show()
+                finish()
+                return@observe
+            }
+            val uid = SessionManager.getCurrentUser(this)?.userId
+            if (uid == null || post.ownerId != uid) {
+                Toast.makeText(this, "Không có quyền chỉnh sửa bài đăng này", Toast.LENGTH_SHORT).show()
+                finish()
+                return@observe
+            }
+            loadPost(post)
+        }
+
+        viewModel.updateSuccess.observe(this) { success ->
+            if (success) {
+                Toast.makeText(this, "Đã cập nhật bài đăng!", Toast.LENGTH_SHORT).show()
+                setResult(RESULT_OK)
+                finish()
+            } else {
+                Toast.makeText(this, "Lỗi khi cập nhật bài đăng", Toast.LENGTH_SHORT).show()
+            }
         }
         binding.btnBack.setOnClickListener { finish() }
         binding.layoutPhotoPicker.setOnClickListener {
@@ -69,7 +90,6 @@ class EditPostActivity : AppCompatActivity() {
         binding.sliderCondition.addOnChangeListener { _, value, _ ->
             binding.tvCondition.text = "Mới ${value.toInt()}%"
         }
-        loadPost(post)
         binding.btnSavePost.setOnClickListener { saveChanges() }
     }
 
@@ -142,46 +162,34 @@ class EditPostActivity : AppCompatActivity() {
 
     private fun saveChanges() {
         val uid = SessionManager.getCurrentUser(this)?.userId
-        val current = AppDataStore.posts.firstOrNull { it.postId == postId }
-        if (uid == null || current == null || current.ownerId != uid) {
-            Toast.makeText(this, "Bài đăng không còn khả dụng để sửa", Toast.LENGTH_SHORT).show()
+        if (uid == null) {
+            Toast.makeText(this, "Vui lòng đăng nhập lại", Toast.LENGTH_SHORT).show()
             finish()
             return
         }
+        
         val title = binding.edtTitle.text.toString().trim()
         val description = binding.edtDescription.text.toString().trim()
         val location = binding.edtLocation.text.toString().trim()
         if (title.length < 3) { binding.edtTitle.error = "Tiêu đề tối thiểu 3 ký tự"; return }
         if (description.length < 5) { binding.edtDescription.error = "Mô tả tối thiểu 5 ký tự"; return }
         if (location.isBlank()) { binding.edtLocation.error = "Vui lòng nhập địa điểm"; return }
+        
         val category = when (binding.chipGroupCategory.checkedChipId) {
-            R.id.chipTech -> "tech" to "Thiết bị điện tử"
-            R.id.chipDorm -> "dorm" to "Đồ dùng KTX"
-            R.id.chipPersonal -> "personal" to "Đồ cá nhân"
-            R.id.chipStudyLegacy -> "study" to "Dụng cụ học tập"
-            else -> "books" to "Giáo trình"
+            R.id.chipTech -> "tech"
+            R.id.chipDorm -> "dorm"
+            R.id.chipPersonal -> "personal"
+            R.id.chipStudyLegacy -> "study"
+            else -> "books"
         }
+        
         val exchange = isExchange
         val exchangeNote = binding.edtExchangeNote.text.toString().trim()
         if (exchange && exchangeNote.isBlank()) {
             binding.edtExchangeNote.error = "Nhập món đồ muốn trao đổi"
             return
         }
-        val index = AppDataStore.posts.indexOfFirst { it.postId == postId && it.ownerId == uid }
-        if (index == -1) { Toast.makeText(this, "Không tìm thấy bài đăng", Toast.LENGTH_SHORT).show(); return }
-        AppDataStore.posts[index] = current.copy(
-            title = title,
-            categoryId = category.first,
-            categoryName = category.second,
-            postType = if (exchange) PostType.EXCHANGE else PostType.GIVE_AWAY,
-            exchangeNote = if (exchange) exchangeNote else "",
-            conditionPercent = binding.sliderCondition.value.toInt(),
-            description = description,
-            pickupLocation = location,
-            imageUrl = imageUrl
-        )
-        Toast.makeText(this, "Đã cập nhật bài đăng!", Toast.LENGTH_SHORT).show()
-        setResult(RESULT_OK)
-        finish()
+        
+        viewModel.updatePost(postId, title, description, category, imageUrl)
     }
 }

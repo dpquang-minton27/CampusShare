@@ -30,17 +30,15 @@ class RequestsViewModel(
         }
     }
     
-    fun acceptRequest(requestId: String, userId: String) {
-        val success = requestRepository.acceptRequest(requestId)
-        if (success) {
-            // Load updated user with new green points
-            _updatedUser.value = userRepository.getUserById(userId)
-            loadRequests(userId, isReceivedTab = true)
-        }
+    fun acceptRequest(postId: String, requestId: String, userId: String) {
+        requestRepository.acceptRequest(postId, requestId)
+        // Load updated user with new green points
+        _updatedUser.value = userRepository.getUserById(userId)
+        loadRequests(userId, isReceivedTab = true)
     }
     
-    fun rejectRequest(requestId: String, userId: String) {
-        requestRepository.rejectRequest(requestId)
+    fun rejectRequest(requestId: String, reason: String, userId: String) {
+        requestRepository.rejectRequest(requestId, reason)
         loadRequests(userId, isReceivedTab = true)
     }
     

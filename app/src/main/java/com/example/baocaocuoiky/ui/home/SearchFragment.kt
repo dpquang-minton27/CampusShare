@@ -7,14 +7,12 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import androidx.fragment.app.Fragment
+import androidx.fragment.app.viewModels
 import androidx.recyclerview.widget.GridLayoutManager
 import com.example.baocaocuoiky.R
-import com.example.baocaocuoiky.data.local.AppDataStore
 import com.example.baocaocuoiky.data.model.PostStatus
 import com.example.baocaocuoiky.data.model.PostType
 import com.example.baocaocuoiky.databinding.FragmentSearchBinding
-import java.text.Normalizer
-import java.util.Locale
 
 /** Search & Filter (Figma node 16:10). Layout IDs from the existing Fragment remain stable. */
 class SearchFragment : Fragment() {
@@ -22,6 +20,7 @@ class SearchFragment : Fragment() {
     private var _binding: FragmentSearchBinding? = null
     private val binding get() = _binding!!
     private lateinit var adapter: PostGridAdapter
+    private val viewModel: SearchViewModel by viewModels()
 
     private var keyword = ""
     private var filterType: String? = null
@@ -53,6 +52,13 @@ class SearchFragment : Fragment() {
         }
         binding.rvSearchResults.layoutManager = GridLayoutManager(requireContext(), 2)
         binding.rvSearchResults.adapter = adapter
+
+        // Observe ViewModel
+        viewModel.posts.observe(viewLifecycleOwner) { posts ->
+            adapter.updateData(posts)
+            binding.tvResultCount.text = "Tìm thấy ${posts.size} kết quả"
+            binding.tvEmptySearch.visibility = if (posts.isEmpty()) View.VISIBLE else View.GONE
+        }
 
         // Thiết lập mặc định khi mở tab Tìm kiếm
         binding.edtSearchQuery.setText("")
@@ -179,32 +185,10 @@ class SearchFragment : Fragment() {
     }
 
     private fun applyFilters() {
-        val cleanQuery = normalizeText(keyword)
-        val results = AppDataStore.posts.asSequence()
-            .filter { post ->
-                if (showCompleted) {
-                    post.postStatus == PostStatus.TAKEN || post.postStatus == PostStatus.EXCHANGED
-                } else {
-                    post.postStatus == PostStatus.AVAILABLE
-                }
-            }
-            .filter { filterType == null || it.postType == filterType }
-            .filter { filterCategory == null || it.categoryId == filterCategory }
-            .filter { it.conditionPercent >= minCondition }
-            .filter {
-                cleanQuery.isEmpty() ||
-                    normalizeText(it.title).contains(cleanQuery) ||
-                    normalizeText(it.description).contains(cleanQuery)
-            }
-            .sortedByDescending { it.createdAt }
-            .toList()
-
-        adapter.updateData(results)
-        binding.tvResultCount.text = "Tìm thấy ${results.size} kết quả"
-        binding.tvEmptySearch.visibility = if (results.isEmpty()) View.VISIBLE else View.GONE
-
-        // The initial badge is 3: category + GIVE_AWAY + condition >= 70%.
-        // AVAILABLE is the default status and is not counted as an extra filter.
+        // Call ViewModel to perform search
+        viewModel.search(keyword, filterCategory, showCompleted)
+        
+        // Update active filter count badge
         val activeFilters =
             (if (filterCategory != null) 1 else 0) +
             (if (filterType != null) 1 else 0) +
@@ -214,13 +198,6 @@ class SearchFragment : Fragment() {
         binding.tvActiveFilterCount.visibility =
             if (activeFilters == 0) View.GONE else View.VISIBLE
     }
-
-    private fun normalizeText(input: String): String =
-        Normalizer.normalize(input.trim(), Normalizer.Form.NFD)
-            .replace(Regex("\\p{M}+"), "")
-            .replace('đ', 'd')
-            .replace('Đ', 'D')
-            .lowercase(Locale.ROOT)
 
     override fun onDestroyView() {
         binding.rvSearchResults.adapter = null

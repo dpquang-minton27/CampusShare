@@ -10,16 +10,17 @@ import android.view.View
 import android.widget.EditText
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
+import androidx.activity.viewModels
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.updatePadding
-import com.example.baocaocuoiky.data.local.AppDataStore
 import com.example.baocaocuoiky.databinding.ActivityForgotPasswordBinding
 
 class ForgotPasswordActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityForgotPasswordBinding
+    private val viewModel: ForgotPasswordViewModel by viewModels()
     private lateinit var otpBoxes: List<EditText>
     private var timer: CountDownTimer? = null
 
@@ -55,6 +56,37 @@ class ForgotPasswordActivity : AppCompatActivity() {
         )
         setupOtpInputs()
         setupKeyboardSafeScrolling()
+
+        // Observe ViewModel results
+        viewModel.result.observe(this) { result ->
+            when (result) {
+                is ForgotPasswordResult.UserFound -> {
+                    targetUserId = result.user.userId
+                    binding.tvMaskedEmail.text = maskEmail(result.user.email)
+                    showStep2Otp()
+                    sendOtpCode()
+                }
+                is ForgotPasswordResult.UserNotFound -> {
+                    binding.edtStudentIdOrEmail.error = "Không tìm thấy tài khoản sinh viên UTE này"
+                }
+                is ForgotPasswordResult.OtpValid -> {
+                    // OTP đúng, đổi mật khẩu
+                    viewModel.resetPassword(targetUserId, pendingNewPassword)
+                }
+                is ForgotPasswordResult.OtpInvalid -> {
+                    Toast.makeText(this, "Mã OTP không đúng. Vui lòng thử lại.", Toast.LENGTH_SHORT).show()
+                    otpBoxes.forEach { it.setText("") }
+                    otpBoxes[0].requestFocus()
+                }
+                is ForgotPasswordResult.PasswordResetSuccess -> {
+                    Toast.makeText(this, "Đổi mật khẩu thành công! Vui lòng đăng nhập lại.", Toast.LENGTH_LONG).show()
+                    finish()
+                }
+                is ForgotPasswordResult.Error -> {
+                    Toast.makeText(this, result.message, Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
 
         binding.btnSendOtp.setOnClickListener {
             validateAndGoToOtp()
@@ -105,11 +137,6 @@ class ForgotPasswordActivity : AppCompatActivity() {
             binding.edtStudentIdOrEmail.error = "Vui lòng nhập MSSV hoặc Email UTE"
             return
         }
-        val user = AppDataStore.findUserByStudentIdOrEmail(input)
-        if (user == null) {
-            binding.edtStudentIdOrEmail.error = "Không tìm thấy tài khoản sinh viên UTE này"
-            return
-        }
         if (newPass.length < 6) {
             binding.edtNewPassword.error = "Mật khẩu mới phải từ 6 ký tự trở lên"
             return
@@ -119,12 +146,8 @@ class ForgotPasswordActivity : AppCompatActivity() {
             return
         }
 
-        targetUserId = user.userId
         pendingNewPassword = newPass
-        binding.tvMaskedEmail.text = maskEmail(user.email)
-
-        showStep2Otp()
-        sendOtpCode()
+        viewModel.findUser(input)
     }
 
     private fun showStep1() {
@@ -203,15 +226,7 @@ class ForgotPasswordActivity : AppCompatActivity() {
         val enteredOtp = otpBoxes.joinToString("") { it.text.toString() }
         if (enteredOtp.length < 6) return
 
-        if (enteredOtp == generatedOtp) {
-            AppDataStore.updatePassword(targetUserId, pendingNewPassword)
-            Toast.makeText(this, "Đổi mật khẩu thành công! Vui lòng đăng nhập lại.", Toast.LENGTH_LONG).show()
-            finish()
-        } else {
-            Toast.makeText(this, "Mã OTP không đúng (Mã đúng: $generatedOtp)", Toast.LENGTH_SHORT).show()
-            otpBoxes.forEach { it.setText("") }
-            otpBoxes[0].requestFocus()
-        }
+        viewModel.verifyOtp(enteredOtp, generatedOtp)
     }
 
     private fun maskEmail(email: String): String {

@@ -1,9 +1,9 @@
 package com.example.baocaocuoiky.ui.profile
 
-import android.content.Context
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.LiveData
 import androidx.lifecycle.MutableLiveData
-import androidx.lifecycle.ViewModel
 import com.example.baocaocuoiky.data.repository.UserRepository
 import com.example.baocaocuoiky.data.local.SessionManager
 import com.example.baocaocuoiky.data.model.User
@@ -14,8 +14,9 @@ sealed class UpdateProfileResult {
 }
 
 class EditProfileViewModel(
+    application: Application,
     private val userRepository: UserRepository = UserRepository()
-) : ViewModel() {
+) : AndroidViewModel(application) {
     
     private val _currentUser = MutableLiveData<User?>()
     val currentUser: LiveData<User?> = _currentUser
@@ -23,12 +24,11 @@ class EditProfileViewModel(
     private val _updateResult = MutableLiveData<UpdateProfileResult>()
     val updateResult: LiveData<UpdateProfileResult> = _updateResult
     
-    fun loadCurrentUser(context: Context) {
-        _currentUser.value = SessionManager.getCurrentUser(context)
+    fun loadCurrentUser() {
+        _currentUser.value = SessionManager.getCurrentUser(getApplication())
     }
     
     fun updateProfile(
-        context: Context,
         name: String,
         className: String,
         contact: String
@@ -65,7 +65,7 @@ class EditProfileViewModel(
         )
         
         userRepository.updateUser(updated)
-        SessionManager.saveUser(context, updated)
+        SessionManager.saveUser(getApplication(), updated)
         
         _updateResult.value = UpdateProfileResult.Success
     }

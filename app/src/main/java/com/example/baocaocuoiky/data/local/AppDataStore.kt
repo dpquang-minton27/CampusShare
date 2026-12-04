@@ -363,17 +363,18 @@ object AppDataStore {
         }
     }
 
-    fun rejectRequest(requestId: String) {
+    fun rejectRequest(requestId: String, reason: String = "Chủ bài đăng đã từ chối") {
         val req = requests.firstOrNull { it.requestId == requestId } ?: return
         if (req.requestStatus == RequestStatus.PENDING) {
             req.requestStatus = RequestStatus.REJECTED
+            req.rejectReason = reason
         }
     }
 
     /** Chấp nhận 1 người nhận duy nhất: khóa bài đăng và tự động từ chối các yêu cầu còn lại */
-    fun acceptRequest(requestId: String): Boolean {
-        val winner = requests.firstOrNull { it.requestId == requestId } ?: return false
-        val postIdx = posts.indexOfFirst { it.postId == winner.postId }
+    fun acceptRequest(postId: String, requestId: String): Boolean {
+        val winner = requests.firstOrNull { it.requestId == requestId && it.postId == postId } ?: return false
+        val postIdx = posts.indexOfFirst { it.postId == postId }
         if (postIdx == -1) return false
 
         val post = posts[postIdx]
@@ -389,24 +390,16 @@ object AppDataStore {
         posts[postIdx] = post.copy(postStatus = nextPostStatus)
 
         requests.forEach { item ->
-            if (item.postId == post.postId) {
-                if (item.requestId == winner.requestId) {
+            if (item.postId == postId) {
+                if (item.requestId == requestId) {
                     item.requestStatus = RequestStatus.ACCEPTED
                 } else if (item.requestStatus == RequestStatus.PENDING) {
                     item.requestStatus = RequestStatus.REJECTED
+                    item.rejectReason = "Chủ bài đăng đã chọn trao cho sinh viên khác"
                 }
             }
         }
-
-        // Cộng 20 Điểm Sống Xanh cho chủ bài đăng khi giao dịch thành công
-        val ownerIdx = registeredAccounts.indexOfFirst { it.first.userId == post.ownerId }
-        if (ownerIdx != -1) {
-            val (ownerUser, pass) = registeredAccounts[ownerIdx]
-            registeredAccounts[ownerIdx] = Pair(
-                ownerUser.copy(greenPoints = ownerUser.greenPoints + 20),
-                pass
-            )
-        }
+        
         return true
     }
 
