@@ -1,25 +1,61 @@
 package com.example.baocaocuoiky.ui.detail
 
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.LiveData
 import androidx.lifecycle.MutableLiveData
-import androidx.lifecycle.ViewModel
-import com.example.baocaocuoiky.data.repository.PostRepository
 import com.example.baocaocuoiky.data.model.Post
+import com.example.baocaocuoiky.data.model.PostStatus
+import com.example.baocaocuoiky.data.repository.PostRepository
+import com.example.baocaocuoiky.data.repository.RequestRepository
+import com.example.baocaocuoiky.data.repository.SessionRepository
 
-class FavoritesViewModel(
+data class FavoritePostRow(
+    val post: Post,
+    val isSignedIn: Boolean,
+    val isOwnPost: Boolean,
+    val alreadyRequested: Boolean,
+    val canRequest: Boolean
+)
+
+class FavoritesViewModel(application: Application) : AndroidViewModel(application) {
+
     private val postRepository: PostRepository = PostRepository()
-) : ViewModel() {
-    
-    private val _favoritePosts = MutableLiveData<List<Post>>()
-    val favoritePosts: LiveData<List<Post>> = _favoritePosts
-    
+    private val requestRepository: RequestRepository = RequestRepository()
+    private val sessionRepository: SessionRepository = SessionRepository(application)
+
+    private val _favoriteRows = MutableLiveData<List<FavoritePostRow>>()
+    val favoriteRows: LiveData<List<FavoritePostRow>> = _favoriteRows
+
     fun loadFavorites() {
-        val posts = postRepository.getFavoritePosts()
-        _favoritePosts.value = posts
+        val viewerId = sessionRepository.getCurrentUser()?.userId
+        if (viewerId == null) {
+            _favoriteRows.value = emptyList()
+            return
+        }
+
+        val posts = postRepository.getFavoritePosts(viewerId)
+        val requestedPostIds = requestRepository.getRequestsByRequester(viewerId)
+            .map { it.postId }
+            .toSet()
+
+        _favoriteRows.value = posts.map { post ->
+            val available = post.postStatus == PostStatus.AVAILABLE
+            val ownPost = post.ownerId == viewerId
+            val alreadyRequested = requestedPostIds.contains(post.postId)
+            FavoritePostRow(
+                post = post,
+                isSignedIn = true,
+                isOwnPost = ownPost,
+                alreadyRequested = alreadyRequested,
+                canRequest = available && !ownPost && !alreadyRequested
+            )
+        }
     }
-    
+
     fun removeFavorite(postId: String) {
-        postRepository.toggleFavorite(postId)
+        val viewerId = sessionRepository.getCurrentUser()?.userId ?: return
+        postRepository.removeFavorite(viewerId, postId)
         loadFavorites()
     }
 }

@@ -62,6 +62,9 @@
         <activity
             android:name=".ui.admin.AdminDashboardActivity"
             android:exported="false" />
+        <activity
+            android:name=".ui.admin.AdminPostDetailActivity"
+            android:exported="false" />
     </application>
 
 </manifest>

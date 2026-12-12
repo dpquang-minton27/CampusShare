@@ -195,7 +195,9 @@ object AppDataStore {
         )
     )
 
-    val favoritePostIds = mutableSetOf("p1")
+    private val favoritesByUser = mutableMapOf(
+        "u1" to mutableSetOf("p1")
+    )
 
     // Có sẵn 1 yêu cầu từ sinh viên khác gửi đến bài p4 của u1 để test tab "Nhận được"
     val requests = mutableListOf(
@@ -315,12 +317,42 @@ object AppDataStore {
         }
     }
 
-    fun toggleFavorite(postId: String): Boolean {
-        return if (favoritePostIds.contains(postId)) {
-            favoritePostIds.remove(postId)
+    fun normalizeCategoryId(categoryId: String?): String? {
+        return when (categoryId?.trim()?.lowercase()) {
+            null, "" -> null
+            "personal" -> "study"
+            else -> categoryId.trim().lowercase()
+        }
+    }
+
+    fun getFavoritePostIds(userId: String): Set<String> {
+        if (userId.isBlank()) return emptySet()
+        return favoritesByUser[userId]?.toSet().orEmpty()
+    }
+
+    fun isFavorite(userId: String, postId: String): Boolean {
+        if (userId.isBlank()) return false
+        return favoritesByUser[userId]?.contains(postId) == true
+    }
+
+    fun addFavorite(userId: String, postId: String) {
+        if (userId.isBlank()) return
+        favoritesByUser.getOrPut(userId) { mutableSetOf() }.add(postId)
+    }
+
+    fun removeFavorite(userId: String, postId: String) {
+        if (userId.isBlank()) return
+        favoritesByUser[userId]?.remove(postId)
+    }
+
+    fun toggleFavorite(userId: String, postId: String): Boolean {
+        if (userId.isBlank()) return false
+        val userFavs = favoritesByUser.getOrPut(userId) { mutableSetOf() }
+        return if (userFavs.contains(postId)) {
+            userFavs.remove(postId)
             false
         } else {
-            favoritePostIds.add(postId)
+            userFavs.add(postId)
             true
         }
     }
@@ -356,28 +388,40 @@ object AppDataStore {
         return req
     }
 
-    fun cancelRequest(requestId: String) {
-        val req = requests.firstOrNull { it.requestId == requestId } ?: return
-        if (req.requestStatus == RequestStatus.PENDING) {
-            req.requestStatus = RequestStatus.CANCELLED
+    fun cancelRequest(requestId: String, actingUserId: String? = null): Boolean {
+        val req = requests.firstOrNull { it.requestId == requestId } ?: return false
+        if (actingUserId != null && req.requesterId != actingUserId) return false
+        if (req.requestStatus != RequestStatus.PENDING) return false
+        req.requestStatus = RequestStatus.CANCELLED
+        val pIdx = posts.indexOfFirst { it.postId == req.postId }
+        if (pIdx != -1) {
+            val nextCount = (posts[pIdx].requestCount - 1).coerceAtLeast(0)
+            posts[pIdx] = posts[pIdx].copy(requestCount = nextCount)
         }
+        return true
     }
 
-    fun rejectRequest(requestId: String, reason: String = "Chủ bài đăng đã từ chối") {
-        val req = requests.firstOrNull { it.requestId == requestId } ?: return
-        if (req.requestStatus == RequestStatus.PENDING) {
-            req.requestStatus = RequestStatus.REJECTED
-            req.rejectReason = reason
-        }
+    fun rejectRequest(
+        requestId: String,
+        reason: String = "Chủ bài đăng đã từ chối",
+        actingUserId: String? = null
+    ): Boolean {
+        val req = requests.firstOrNull { it.requestId == requestId } ?: return false
+        if (actingUserId != null && req.ownerId != actingUserId) return false
+        if (req.requestStatus != RequestStatus.PENDING) return false
+        req.requestStatus = RequestStatus.REJECTED
+        req.rejectReason = reason
+        return true
     }
 
-    /** Chấp nhận 1 người nhận duy nhất: khóa bài đăng và tự động từ chối các yêu cầu còn lại */
-    fun acceptRequest(postId: String, requestId: String): Boolean {
+    /** Chấp nhận 1 người nhận duy nhất: khóa bài đăng, từ chối các yêu cầu còn lại và cộng +20 Điểm Sống Xanh cho chủ bài */
+    fun acceptRequest(postId: String, requestId: String, actingUserId: String? = null): Boolean {
         val winner = requests.firstOrNull { it.requestId == requestId && it.postId == postId } ?: return false
         val postIdx = posts.indexOfFirst { it.postId == postId }
         if (postIdx == -1) return false
 
         val post = posts[postIdx]
+        if (actingUserId != null && post.ownerId != actingUserId) return false
         if (post.postStatus != PostStatus.AVAILABLE || winner.requestStatus != RequestStatus.PENDING) {
             return false
         }
@@ -399,7 +443,13 @@ object AppDataStore {
                 }
             }
         }
-        
+
+        val ownerIdx = registeredAccounts.indexOfFirst { it.first.userId == post.ownerId }
+        if (ownerIdx != -1) {
+            val (owner, pass) = registeredAccounts[ownerIdx]
+            registeredAccounts[ownerIdx] = owner.copy(greenPoints = owner.greenPoints + 20) to pass
+        }
+
         return true
     }
 
@@ -427,7 +477,7 @@ object AppDataStore {
     fun adminDeletePost(postId: String) {
         posts.removeAll { it.postId == postId }
         requests.removeAll { it.postId == postId }
-        favoritePostIds.remove(postId)
+        favoritesByUser.values.forEach { it.remove(postId) }
     }
 
     fun addCategory(name: String, description: String): CategoryItem {

@@ -9,8 +9,6 @@ import androidx.recyclerview.widget.ListAdapter
 import androidx.recyclerview.widget.RecyclerView
 import com.bumptech.glide.Glide
 import com.example.baocaocuoiky.R
-import com.example.baocaocuoiky.data.local.AppDataStore
-import com.example.baocaocuoiky.data.local.SessionManager
 import com.example.baocaocuoiky.data.model.Post
 import com.example.baocaocuoiky.data.model.PostStatus
 import com.example.baocaocuoiky.data.model.PostType
@@ -20,7 +18,7 @@ import com.example.baocaocuoiky.databinding.ItemFavoritePostBinding
 class FavoritePostAdapter(
     private val onOpenDetail: (Post) -> Unit,
     private val onRequest: (Post) -> Unit
-) : ListAdapter<Post, FavoritePostAdapter.FavoriteViewHolder>(DIFF) {
+) : ListAdapter<FavoritePostRow, FavoritePostAdapter.FavoriteViewHolder>(DIFF) {
 
     class FavoriteViewHolder(val binding: ItemFavoritePostBinding) :
         RecyclerView.ViewHolder(binding.root)
@@ -31,7 +29,8 @@ class FavoritePostAdapter(
         )
 
     override fun onBindViewHolder(holder: FavoriteViewHolder, position: Int) {
-        val post = getItem(position)
+        val row = getItem(position)
+        val post = row.post
         val binding = holder.binding
         val context = binding.root.context
 
@@ -74,30 +73,24 @@ class FavoritePostAdapter(
             .error(android.R.drawable.ic_menu_gallery)
             .into(binding.imgFavPost)
 
-        val viewerId = SessionManager.getCurrentUser(context)?.userId
-        val ownPost = viewerId != null && post.ownerId == viewerId
-        val alreadyRequested = viewerId != null && AppDataStore.requests.any {
-            it.postId == post.postId && it.requesterId == viewerId
-        }
-        val canRequest = available && viewerId != null && !ownPost && !alreadyRequested
         binding.btnFavRequest.text = when {
-            viewerId == null -> context.getString(R.string.fav_sign_in)
-            ownPost -> context.getString(R.string.fav_my_post)
-            alreadyRequested -> context.getString(R.string.fav_requested)
+            !row.isSignedIn -> context.getString(R.string.fav_sign_in)
+            row.isOwnPost -> context.getString(R.string.fav_my_post)
+            row.alreadyRequested -> context.getString(R.string.fav_requested)
             !available -> context.getString(R.string.fav_unavailable)
             else -> context.getString(R.string.fav_request)
         }
-        binding.btnFavRequest.isEnabled = canRequest
-        binding.btnFavRequest.setOnClickListener { if (canRequest) onRequest(post) }
+        binding.btnFavRequest.isEnabled = row.canRequest
+        binding.btnFavRequest.setOnClickListener { if (row.canRequest) onRequest(post) }
         binding.root.setOnClickListener { onOpenDetail(post) }
     }
 
     companion object {
-        private val DIFF = object : DiffUtil.ItemCallback<Post>() {
-            override fun areItemsTheSame(oldItem: Post, newItem: Post): Boolean =
-                oldItem.postId == newItem.postId
+        private val DIFF = object : DiffUtil.ItemCallback<FavoritePostRow>() {
+            override fun areItemsTheSame(oldItem: FavoritePostRow, newItem: FavoritePostRow): Boolean =
+                oldItem.post.postId == newItem.post.postId
 
-            override fun areContentsTheSame(oldItem: Post, newItem: Post): Boolean =
+            override fun areContentsTheSame(oldItem: FavoritePostRow, newItem: FavoritePostRow): Boolean =
                 oldItem == newItem
         }
     }

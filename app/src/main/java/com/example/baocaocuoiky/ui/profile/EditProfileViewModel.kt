@@ -1,72 +1,92 @@
 package com.example.baocaocuoiky.ui.profile
 
 import android.app.Application
+import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.LiveData
 import androidx.lifecycle.MutableLiveData
-import com.example.baocaocuoiky.data.repository.UserRepository
-import com.example.baocaocuoiky.data.local.SessionManager
 import com.example.baocaocuoiky.data.model.User
+import com.example.baocaocuoiky.data.repository.SessionRepository
 
 sealed class UpdateProfileResult {
     object Success : UpdateProfileResult()
     data class ValidationError(val field: String, val message: String) : UpdateProfileResult()
 }
 
-class EditProfileViewModel(
-    application: Application,
-    private val userRepository: UserRepository = UserRepository()
-) : AndroidViewModel(application) {
-    
+class EditProfileViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val sessionRepository: SessionRepository = SessionRepository(application)
+
     private val _currentUser = MutableLiveData<User?>()
     val currentUser: LiveData<User?> = _currentUser
-    
+
+    private val _avatarUri = MutableLiveData<Uri?>()
+    val avatarUri: LiveData<Uri?> = _avatarUri
+
     private val _updateResult = MutableLiveData<UpdateProfileResult>()
     val updateResult: LiveData<UpdateProfileResult> = _updateResult
-    
+
+    private var pendingAvatarUri: Uri? = null
+
     fun loadCurrentUser() {
-        _currentUser.value = SessionManager.getCurrentUser(getApplication())
+        val user = sessionRepository.getCurrentUser()
+        _currentUser.value = user
+        if (pendingAvatarUri == null) {
+            _avatarUri.value = user?.let { sessionRepository.getAvatarUri(it.userId) }
+        }
     }
-    
+
+    fun selectAvatar(uri: Uri): Boolean {
+        if (!sessionRepository.grantAvatarRead(uri)) {
+            return false
+        }
+        pendingAvatarUri = uri
+        _avatarUri.value = uri
+        return true
+    }
+
     fun updateProfile(
         name: String,
         className: String,
         contact: String
     ) {
-        // Validation
-        if (name.trim().length !in 2..80) {
+        val trimmedName = name.trim()
+        val trimmedClass = className.trim()
+        val trimmedContact = contact.trim()
+
+        if (trimmedName.length !in 2..80) {
             _updateResult.value = UpdateProfileResult.ValidationError(
-                "fullName", 
+                "fullName",
                 "Họ tên phải từ 2 đến 80 ký tự"
             )
             return
         }
-        if (className.trim().isBlank()) {
+        if (trimmedClass.isBlank()) {
             _updateResult.value = UpdateProfileResult.ValidationError(
-                "className", 
+                "className",
                 "Vui lòng nhập Lớp / Khoa"
             )
             return
         }
-        if (contact.isNotEmpty() && !Regex("^0[0-9]{9}$").matches(contact)) {
+        if (trimmedContact.isNotEmpty() && !Regex("^0[0-9]{9}$").matches(trimmedContact)) {
             _updateResult.value = UpdateProfileResult.ValidationError(
-                "contact", 
+                "contact",
                 "Số điện thoại gồm 10 chữ số và bắt đầu bằng 0"
             )
             return
         }
-        
-        val current = _currentUser.value ?: return
-        val updated = current.copy(
-            fullName = name.trim(),
-            className = className.trim(),
-            phone = contact.trim(),
-            zaloPhone = contact.trim()
+
+        // Student ID and email must remain immutable as shown in Figma.
+        val latest = sessionRepository.getCurrentUser() ?: _currentUser.value ?: return
+        val updated = latest.copy(
+            fullName = trimmedName,
+            className = trimmedClass,
+            phone = trimmedContact,
+            zaloPhone = trimmedContact
         )
-        
-        userRepository.updateUser(updated)
-        SessionManager.saveUser(getApplication(), updated)
-        
+
+        sessionRepository.updateProfile(updated, pendingAvatarUri)
+        _currentUser.value = updated
         _updateResult.value = UpdateProfileResult.Success
     }
 }

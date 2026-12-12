@@ -39,9 +39,9 @@ class FavoritesFragment : Fragment() {
         binding.rvFavorites.adapter = adapter
         
         // Observe ViewModel
-        viewModel.favoritePosts.observe(viewLifecycleOwner) { posts ->
-            adapter.submitList(posts.toList())
-            binding.tvEmptyFav.visibility = if (posts.isEmpty()) View.VISIBLE else View.GONE
+        viewModel.favoriteRows.observe(viewLifecycleOwner) { rows ->
+            adapter.submitList(rows.toList())
+            binding.tvEmptyFav.visibility = if (rows.isEmpty()) View.VISIBLE else View.GONE
         }
         
         binding.btnFavBack.setOnClickListener {

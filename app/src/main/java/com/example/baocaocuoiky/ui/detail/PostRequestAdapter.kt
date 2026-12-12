@@ -8,13 +8,12 @@ import android.view.ViewGroup
 import androidx.core.content.ContextCompat
 import androidx.recyclerview.widget.RecyclerView
 import com.example.baocaocuoiky.R
-import com.example.baocaocuoiky.data.local.AppDataStore
 import com.example.baocaocuoiky.data.model.ExchangeRequest
 import com.example.baocaocuoiky.data.model.RequestStatus
 import com.example.baocaocuoiky.databinding.ItemPostRequestBinding
 
 class PostRequestAdapter(
-    private var items: List<ExchangeRequest>,
+    private var items: List<PostRequestRow>,
     private val onReject: (ExchangeRequest) -> Unit,
     private val onAccept: (ExchangeRequest) -> Unit
 ) : RecyclerView.Adapter<PostRequestAdapter.Holder>() {
@@ -26,14 +25,16 @@ class PostRequestAdapter(
     }
 
     override fun onBindViewHolder(holder: Holder, position: Int) {
-        val req = items[position]
+        val row = items[position]
+        val req = row.request
         val ctx = holder.itemView.context
-        val sender = AppDataStore.registeredAccounts.firstOrNull { it.first.userId == req.requesterId }?.first
 
         with(holder.binding) {
             tvRequesterName.text = req.requesterName
-            tvRequesterInfo.text = if (sender != null) {
-                "MSV:${sender.studentId} - Lớp ${sender.className}"
+            tvRequesterInfo.text = if (!row.requesterStudentId.isNullOrBlank()) {
+                val cls = row.requesterClass.orEmpty()
+                if (cls.isNotBlank()) "MSV:${row.requesterStudentId} - Lớp $cls"
+                else "MSV:${row.requesterStudentId}"
             } else {
                 "Sinh viên UTE • Đã xác thực"
             }
@@ -69,7 +70,7 @@ class PostRequestAdapter(
 
     override fun getItemCount(): Int = items.size
 
-    fun updateData(newItems: List<ExchangeRequest>) {
+    fun updateData(newItems: List<PostRequestRow>) {
         items = newItems
         notifyDataSetChanged()
     }

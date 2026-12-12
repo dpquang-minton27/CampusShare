@@ -8,9 +8,6 @@ import androidx.activity.viewModels
 import androidx.appcompat.app.AppCompatActivity
 import com.example.baocaocuoiky.MainActivity
 import com.example.baocaocuoiky.R
-import com.example.baocaocuoiky.data.local.AppDataStore
-import com.example.baocaocuoiky.data.local.ProfileLocalStore
-import com.example.baocaocuoiky.data.local.SessionManager
 import com.example.baocaocuoiky.data.model.User
 import com.example.baocaocuoiky.databinding.ActivityLoginBinding
 import com.example.baocaocuoiky.ui.admin.AdminDashboardActivity
@@ -22,12 +19,9 @@ class LoginActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val savedUser = SessionManager.getCurrentUser(this)
-        if (savedUser != null) {
-            val restored = ProfileLocalStore.applySaved(this, savedUser)
-            AppDataStore.updateUser(restored)
-            SessionManager.saveUser(this, restored)
-            routeByRole(restored)
+        val restoredUser = viewModel.checkExistingSession()
+        if (restoredUser != null) {
+            routeByRole(restoredUser)
             return
         }
         binding = ActivityLoginBinding.inflate(layoutInflater)
@@ -37,11 +31,8 @@ class LoginActivity : AppCompatActivity() {
         viewModel.loginResult.observe(this) { result ->
             when (result) {
                 is LoginResult.Success -> {
-                    val restored = ProfileLocalStore.applySaved(this, result.user)
-                    AppDataStore.updateUser(restored)
-                    SessionManager.saveUser(this, restored)
-                    Toast.makeText(this, "Xin chào ${restored.fullName}!", Toast.LENGTH_SHORT).show()
-                    routeByRole(restored)
+                    Toast.makeText(this, "Xin chào ${result.user.fullName}!", Toast.LENGTH_SHORT).show()
+                    routeByRole(result.user)
                 }
                 is LoginResult.AccountLocked -> {
                     Toast.makeText(this, "Tài khoản của bạn đã bị Admin tạm khóa!", Toast.LENGTH_LONG).show()

@@ -1,40 +1,40 @@
 package com.example.baocaocuoiky.ui.home
 
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.LiveData
 import androidx.lifecycle.MutableLiveData
-import androidx.lifecycle.ViewModel
-import com.example.baocaocuoiky.data.repository.PostRepository
-import com.example.baocaocuoiky.data.repository.UserRepository
 import com.example.baocaocuoiky.data.model.Post
 import com.example.baocaocuoiky.data.model.PostStatus
 import com.example.baocaocuoiky.data.model.PostType
-import com.example.baocaocuoiky.data.model.User
+import com.example.baocaocuoiky.data.repository.PostRepository
+import com.example.baocaocuoiky.data.repository.SessionRepository
 import java.util.UUID
 
 sealed class CreatePostResult {
     data class Success(val greenPoints: Int) : CreatePostResult()
     data class ValidationError(val field: String, val message: String) : CreatePostResult()
+    data class Error(val message: String) : CreatePostResult()
 }
 
-class CreatePostViewModel(
-    private val postRepository: PostRepository = PostRepository(),
-    private val userRepository: UserRepository = UserRepository()
-) : ViewModel() {
-    
+class CreatePostViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val postRepository: PostRepository = PostRepository()
+    private val sessionRepository: SessionRepository = SessionRepository(application)
+
     private val _createResult = MutableLiveData<CreatePostResult>()
     val createResult: LiveData<CreatePostResult> = _createResult
-    
+
     private val _editingPost = MutableLiveData<Post?>()
     val editingPost: LiveData<Post?> = _editingPost
-    
+
     fun loadPost(postId: String?) {
         if (postId != null) {
             _editingPost.value = postRepository.getPostById(postId)
         }
     }
-    
+
     fun createOrUpdatePost(
-        currentUser: User,
         editingPostId: String?,
         title: String,
         location: String,
@@ -46,7 +46,12 @@ class CreatePostViewModel(
         conditionValue: Int,
         imageUrls: List<String>
     ) {
-        // Validation
+        val currentUser = sessionRepository.getCurrentUser()
+        if (currentUser == null) {
+            _createResult.value = CreatePostResult.Error("Vui lòng đăng nhập để đăng tin.")
+            return
+        }
+
         if (title.trim().length < 3) {
             _createResult.value = CreatePostResult.ValidationError("title", "Tên món đồ phải từ 3 ký tự!")
             return
@@ -63,21 +68,21 @@ class CreatePostViewModel(
             _createResult.value = CreatePostResult.ValidationError("exchangeNote", "Hãy nhập món đồ bạn muốn đổi!")
             return
         }
-        
-        val finalImages = imageUrls.take(3).ifEmpty { 
-            listOf("https://images.unsplash.com/photo-1516979187457-637abb4f9353?w=600") 
+
+        val normalizedCategory = postRepository.normalizeCategoryId(categoryId) ?: "books"
+        val finalImages = imageUrls.take(3).ifEmpty {
+            listOf("https://images.unsplash.com/photo-1516979187457-637abb4f9353?w=600")
         }
         val coverImage = finalImages.first()
-        
+
         if (editingPostId == null) {
-            // Create new post
             val newPost = Post(
                 postId = "p_${UUID.randomUUID().toString().take(6)}",
                 ownerId = currentUser.userId,
                 ownerName = currentUser.fullName,
                 ownerClass = currentUser.className,
                 ownerPhone = currentUser.phone,
-                categoryId = categoryId,
+                categoryId = normalizedCategory,
                 categoryName = categoryName,
                 title = title.trim(),
                 description = description.trim(),
@@ -90,30 +95,34 @@ class CreatePostViewModel(
                 exchangeNote = exchangeNote.trim()
             )
             postRepository.createPost(newPost)
-            
-            // Cộng điểm
+
             val updatedUser = currentUser.copy(greenPoints = currentUser.greenPoints + 10)
-            userRepository.updateUser(updatedUser)
-            
+            sessionRepository.saveCurrentUser(updatedUser)
+
             _createResult.value = CreatePostResult.Success(updatedUser.greenPoints)
         } else {
-            // Update existing post
             val existing = postRepository.getPostById(editingPostId)
-            if (existing != null) {
-                val updated = existing.copy(
-                    categoryId = categoryId,
-                    categoryName = categoryName,
-                    title = title.trim(),
-                    description = description.trim(),
-                    conditionPercent = conditionValue,
-                    pickupLocation = location.trim(),
-                    imageUrl = coverImage,
-                    imageUrls = finalImages,
-                    postType = postType,
-                    exchangeNote = exchangeNote.trim()
-                )
-                postRepository.updatePost(updated)
+            if (existing == null) {
+                _createResult.value = CreatePostResult.Error("Không tìm thấy bài đăng để cập nhật.")
+                return
+            }
+            val updated = existing.copy(
+                categoryId = normalizedCategory,
+                categoryName = categoryName,
+                title = title.trim(),
+                description = description.trim(),
+                conditionPercent = conditionValue,
+                pickupLocation = location.trim(),
+                imageUrl = coverImage,
+                imageUrls = finalImages,
+                postType = postType,
+                exchangeNote = exchangeNote.trim()
+            )
+            val saved = postRepository.updatePost(updated, actingUserId = currentUser.userId)
+            if (saved) {
                 _createResult.value = CreatePostResult.Success(currentUser.greenPoints)
+            } else {
+                _createResult.value = CreatePostResult.Error("Bạn không có quyền chỉnh sửa bài đăng này.")
             }
         }
     }

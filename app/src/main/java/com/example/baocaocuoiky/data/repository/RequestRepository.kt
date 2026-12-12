@@ -27,16 +27,16 @@ class RequestRepository {
         return AppDataStore.sendRequest(post, requester, message)
     }
     
-    fun cancelRequest(requestId: String) {
-        AppDataStore.cancelRequest(requestId)
+    fun cancelRequest(requestId: String, actingUserId: String? = null): Boolean {
+        return AppDataStore.cancelRequest(requestId, actingUserId)
     }
     
-    fun rejectRequest(requestId: String, reason: String) {
-        AppDataStore.rejectRequest(requestId, reason)
+    fun rejectRequest(requestId: String, reason: String, actingUserId: String? = null): Boolean {
+        return AppDataStore.rejectRequest(requestId, reason, actingUserId)
     }
     
-    fun acceptRequest(postId: String, requestId: String) {
-        AppDataStore.acceptRequest(postId, requestId)
+    fun acceptRequest(postId: String, requestId: String, actingUserId: String? = null): Boolean {
+        return AppDataStore.acceptRequest(postId, requestId, actingUserId)
     }
     
     fun getRequestsByPostId(postId: String): List<ExchangeRequest> {

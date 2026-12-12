@@ -11,11 +11,9 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.example.baocaocuoiky.R
-import com.example.baocaocuoiky.data.local.SessionManager
 import com.example.baocaocuoiky.data.model.Post
 import com.example.baocaocuoiky.databinding.ActivityMyPostsBinding
 import com.example.baocaocuoiky.ui.detail.PostDetailActivity
-import com.example.baocaocuoiky.ui.detail.RequestsActivity
 
 class MyPostsActivity : AppCompatActivity() {
 
@@ -81,27 +79,18 @@ class MyPostsActivity : AppCompatActivity() {
         binding.tabCompleted.setOnClickListener { switchTab(2) }
         
         // Initial load
-        val uid = SessionManager.getCurrentUser(this)?.userId
-        if (uid != null) {
-            viewModel.loadMyPosts(uid)
-        }
+        viewModel.loadMyPosts()
     }
 
     override fun onResume() {
         super.onResume()
-        val uid = SessionManager.getCurrentUser(this)?.userId
-        if (uid != null) {
-            viewModel.loadMyPosts(uid)
-        }
+        viewModel.loadMyPosts()
     }
 
     private fun switchTab(tabIndex: Int) {
         selectedTab = tabIndex
         updateTabStyles()
-        val uid = SessionManager.getCurrentUser(this)?.userId
-        if (uid != null) {
-            viewModel.loadMyPosts(uid)
-        }
+        viewModel.loadMyPosts()
     }
 
     private fun updateTabStyles() {
@@ -133,10 +122,10 @@ class MyPostsActivity : AppCompatActivity() {
             .setMessage("Bạn chắc chắn muốn xóa \"${post.title}\" không?")
             .setNegativeButton("Hủy", null)
             .setPositiveButton("Xóa") { _, _ ->
-                val uid = SessionManager.getCurrentUser(this)?.userId
-                if (uid != null) {
-                    viewModel.deletePost(post.postId, uid)
+                if (viewModel.deletePost(post.postId)) {
                     Toast.makeText(this, "Đã xóa bài đăng!", Toast.LENGTH_SHORT).show()
+                } else {
+                    Toast.makeText(this, "Không thể xóa bài đăng này!", Toast.LENGTH_SHORT).show()
                 }
             }
             .show()

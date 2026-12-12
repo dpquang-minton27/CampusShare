@@ -9,11 +9,10 @@ import android.view.ViewGroup
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.fragment.app.Fragment
+import androidx.fragment.app.viewModels
 import com.bumptech.glide.Glide
 import com.example.baocaocuoiky.MainActivity
 import com.example.baocaocuoiky.R
-import com.example.baocaocuoiky.data.local.ProfileLocalStore
-import com.example.baocaocuoiky.data.local.SessionManager
 import com.example.baocaocuoiky.databinding.FragmentProfileBinding
 import com.example.baocaocuoiky.ui.auth.LoginActivity
 import com.example.baocaocuoiky.ui.detail.RequestsActivity
@@ -22,18 +21,13 @@ import com.example.baocaocuoiky.ui.home.MyPostsActivity
 class ProfileFragment : Fragment() {
     private var _binding: FragmentProfileBinding? = null
     private val binding get() = _binding!!
+    private val viewModel: ProfileViewModel by viewModels()
 
     private val pickAvatarLauncher =
         registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
             val ctx = context ?: return@registerForActivityResult
-            val user = SessionManager.getCurrentUser(ctx) ?: return@registerForActivityResult
-            if (uri != null) {
-                if (!ProfileLocalStore.grantAvatarRead(ctx, uri)) {
-                    Toast.makeText(ctx, "Không thể giữ quyền đọc ảnh đã chọn.", Toast.LENGTH_SHORT).show()
-                    return@registerForActivityResult
-                }
-                ProfileLocalStore.saveAvatar(ctx, user.userId, uri)
-                renderAvatar(user.userId)
+            if (uri != null && !viewModel.updateAvatar(uri)) {
+                Toast.makeText(ctx, "Không thể giữ quyền đọc ảnh đã chọn.", Toast.LENGTH_SHORT).show()
             }
         }
 
@@ -73,34 +67,36 @@ class ProfileFragment : Fragment() {
             startActivity(Intent(requireContext(), EditProfileActivity::class.java))
         }
         binding.btnLogout.setOnClickListener {
-            SessionManager.clearSession(requireContext())
+            viewModel.logout()
             startActivity(Intent(requireContext(), LoginActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
             })
             requireActivity().finish()
         }
+
+        viewModel.currentUser.observe(viewLifecycleOwner) { user ->
+            if (user == null) return@observe
+            binding.tvFullName.text = user.fullName
+            binding.tvStudentId.text = "MSV : ${user.studentId}"
+            binding.tvClassName.text = "LỚP : ${user.className}"
+            binding.tvEmail.text = user.email
+            binding.tvPhone.text = user.phone.ifBlank {
+                user.zaloPhone.ifBlank { "Chưa cập nhật" }
+            }
+        }
+
+        viewModel.avatarUri.observe(viewLifecycleOwner) { uri ->
+            renderAvatar(uri)
+        }
     }
 
     override fun onResume() {
         super.onResume()
-        if (_binding != null) renderUserInfo()
+        if (_binding != null) viewModel.loadCurrentUser()
     }
 
-    private fun renderUserInfo() {
-        val user = SessionManager.getCurrentUser(requireContext()) ?: return
-        binding.tvFullName.text = user.fullName
-        binding.tvStudentId.text = "MSV : ${user.studentId}"
-        binding.tvClassName.text = "LỚP : ${user.className}"
-        binding.tvEmail.text = user.email
-        binding.tvPhone.text = user.phone.ifBlank {
-            user.zaloPhone.ifBlank { "Chưa cập nhật" }
-        }
-        renderAvatar(user.userId)
-    }
-
-    private fun renderAvatar(uid: String) {
+    private fun renderAvatar(uri: Uri?) {
         if (_binding == null) return
-        val uri = ProfileLocalStore.avatarUri(requireContext(), uid)
         Glide.with(this)
             .load(uri ?: R.drawable.logo_ute)
             .placeholder(R.drawable.logo_ute)

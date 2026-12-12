@@ -8,7 +8,6 @@ import android.widget.Toast
 import androidx.activity.viewModels
 import androidx.appcompat.app.AppCompatActivity
 import androidx.recyclerview.widget.LinearLayoutManager
-import com.example.baocaocuoiky.data.local.SessionManager
 import com.example.baocaocuoiky.data.model.ExchangeRequest
 import com.example.baocaocuoiky.databinding.ActivityRequestsBinding
 import com.google.android.material.tabs.TabLayout
@@ -25,7 +24,7 @@ class RequestsActivity : AppCompatActivity() {
         binding = ActivityRequestsBinding.inflate(layoutInflater)
         setContentView(binding.root)
 
-        val uid = SessionManager.getCurrentUser(this)?.userId ?: run {
+        val uid = viewModel.getCurrentUserId() ?: run {
             finish()
             return
         }
@@ -40,14 +39,12 @@ class RequestsActivity : AppCompatActivity() {
                     putExtra("EXTRA_POST_ID", req.postId)
                 })
             },
-            onAccept = { req -> confirmAccept(req, uid) },
+            onAccept = { req -> confirmAccept(req) },
             onReject = { req ->
-                viewModel.rejectRequest(req.requestId, "Chủ bài đăng đã từ chối", uid)
-                Toast.makeText(this, "Đã từ chối yêu cầu", Toast.LENGTH_SHORT).show()
+                viewModel.rejectRequest(req.requestId, "Chủ bài đăng đã từ chối")
             },
             onCancel = { req ->
-                viewModel.cancelRequest(req.requestId, uid)
-                Toast.makeText(this, "Đã hủy yêu cầu", Toast.LENGTH_SHORT).show()
+                viewModel.cancelRequest(req.requestId)
             },
             onContact = { req -> ContactBottomSheet.show(this, req, uid) }
         )
@@ -70,30 +67,47 @@ class RequestsActivity : AppCompatActivity() {
             }
         }
 
+        viewModel.actionResult.observe(this) { result ->
+            result ?: return@observe
+            when (result) {
+                is RequestActionResult.AcceptSuccess -> {
+                    Toast.makeText(this, "Đã chốt giao dịch! +20 Điểm Sống Xanh", Toast.LENGTH_LONG).show()
+                }
+                RequestActionResult.RejectSuccess -> {
+                    Toast.makeText(this, "Đã từ chối yêu cầu", Toast.LENGTH_SHORT).show()
+                }
+                RequestActionResult.CancelSuccess -> {
+                    Toast.makeText(this, "Đã hủy yêu cầu", Toast.LENGTH_SHORT).show()
+                }
+                is RequestActionResult.Failure -> {
+                    Toast.makeText(this, result.message, Toast.LENGTH_SHORT).show()
+                }
+            }
+            viewModel.clearActionResult()
+        }
+
         currentTab = intent.getIntExtra("EXTRA_INITIAL_TAB", 0)
         binding.tabLayoutRequests.getTabAt(currentTab)?.select()
 
         binding.tabLayoutRequests.addOnTabSelectedListener(object : TabLayout.OnTabSelectedListener {
             override fun onTabSelected(tab: TabLayout.Tab?) {
                 currentTab = tab?.position ?: 0
-                viewModel.loadRequests(uid, currentTab == 1)
+                viewModel.loadRequests(currentTab == 1)
             }
             override fun onTabUnselected(tab: TabLayout.Tab?) = Unit
             override fun onTabReselected(tab: TabLayout.Tab?) = Unit
         })
 
-        viewModel.loadRequests(uid, currentTab == 1)
+        viewModel.loadRequests(currentTab == 1)
     }
 
-    private fun confirmAccept(req: ExchangeRequest, uid: String) {
+    private fun confirmAccept(req: ExchangeRequest) {
         AlertDialog.Builder(this)
             .setTitle("Chấp nhận người nhận này?")
             .setMessage("Hệ thống sẽ chốt giao dịch cho ${req.requesterName}, tự động từ chối các yêu cầu còn lại và cộng cho bạn +20 Điểm Sống Xanh.")
             .setNegativeButton("Quay lại", null)
             .setPositiveButton("Đồng ý") { _, _ ->
-                viewModel.acceptRequest(req.postId, req.requestId, uid)
-                Toast.makeText(this, "Đã chốt giao dịch! +20 Điểm Sống Xanh", Toast.LENGTH_LONG).show()
-                viewModel.loadRequests(uid, currentTab == 1)
+                viewModel.acceptRequest(req.postId, req.requestId)
             }
             .show()
     }

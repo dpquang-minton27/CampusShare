@@ -25,53 +25,50 @@ class PostRepository {
         AppDataStore.posts.add(0, post)
     }
     
-    fun updatePost(post: Post): Boolean {
+    fun updatePost(post: Post, actingUserId: String? = null): Boolean {
         val index = AppDataStore.posts.indexOfFirst { it.postId == post.postId }
-        return if (index != -1) {
-            AppDataStore.posts[index] = post
-            true
-        } else false
-    }
-    
-    fun updatePost(
-        postId: String,
-        title: String,
-        description: String,
-        category: String,
-        imageUrl: String
-    ): Boolean {
-        val index = AppDataStore.posts.indexOfFirst { it.postId == postId }
         if (index == -1) return false
-        
         val oldPost = AppDataStore.posts[index]
-        val categoryItem = AppDataStore.categories.firstOrNull { it.id == category }
-        
-        AppDataStore.posts[index] = oldPost.copy(
-            title = title,
-            description = description,
-            categoryId = category,
-            categoryName = categoryItem?.name ?: oldPost.categoryName,
-            imageUrl = imageUrl
+        if (actingUserId != null && oldPost.ownerId != actingUserId) return false
+        val normalizedCategoryId = AppDataStore.normalizeCategoryId(post.categoryId) ?: oldPost.categoryId
+        val categoryItem = AppDataStore.categories.firstOrNull { it.id == normalizedCategoryId }
+        AppDataStore.posts[index] = post.copy(
+            categoryId = normalizedCategoryId,
+            categoryName = post.categoryName.ifBlank { categoryItem?.name ?: oldPost.categoryName }
         )
         return true
     }
-    
-    fun deletePost(postId: String) {
+
+    fun deletePost(postId: String, actingUserId: String? = null): Boolean {
+        val existing = getPostById(postId) ?: return false
+        if (actingUserId != null && existing.ownerId != actingUserId) return false
         AppDataStore.adminDeletePost(postId)
+        return true
     }
-    
-    fun toggleFavorite(postId: String): Boolean {
-        return AppDataStore.toggleFavorite(postId)
+
+    fun toggleFavorite(userId: String, postId: String): Boolean {
+        return AppDataStore.toggleFavorite(userId, postId)
     }
-    
-    fun isFavorite(postId: String): Boolean {
-        return AppDataStore.favoritePostIds.contains(postId)
+
+    fun addFavorite(userId: String, postId: String) {
+        AppDataStore.addFavorite(userId, postId)
     }
-    
-    fun getFavoritePosts(): List<Post> {
-        return AppDataStore.posts.filter { 
-            AppDataStore.favoritePostIds.contains(it.postId) 
-        }
+
+    fun removeFavorite(userId: String, postId: String) {
+        AppDataStore.removeFavorite(userId, postId)
+    }
+
+    fun isFavorite(userId: String, postId: String): Boolean {
+        return AppDataStore.isFavorite(userId, postId)
+    }
+
+    fun getFavoritePosts(userId: String): List<Post> {
+        val favIds = AppDataStore.getFavoritePostIds(userId)
+        return AppDataStore.posts.filter { favIds.contains(it.postId) }
+    }
+
+    fun normalizeCategoryId(categoryId: String?): String? {
+        return AppDataStore.normalizeCategoryId(categoryId)
     }
     
     fun adminToggleHidePost(postId: String): Post? {

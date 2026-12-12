@@ -11,7 +11,6 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import com.bumptech.glide.Glide
 import com.example.baocaocuoiky.R
-import com.example.baocaocuoiky.data.local.SessionManager
 import com.example.baocaocuoiky.data.model.Post
 import com.example.baocaocuoiky.data.model.PostType
 import com.example.baocaocuoiky.databinding.ActivityEditPostBinding
@@ -55,29 +54,39 @@ class EditPostActivity : AppCompatActivity() {
         }
 
         viewModel.loadPost(postId)
-        
-        viewModel.post.observe(this) { post ->
-            if (post == null) {
-                Toast.makeText(this, "Không thể chỉnh sửa bài đăng này", Toast.LENGTH_SHORT).show()
-                finish()
-                return@observe
+
+        viewModel.loadState.observe(this) { state ->
+            when (state) {
+                is EditPostLoadState.Loaded -> loadPost(state.post)
+                EditPostLoadState.NotFound -> {
+                    Toast.makeText(this, "Không thể chỉnh sửa bài đăng này", Toast.LENGTH_SHORT).show()
+                    finish()
+                }
+                EditPostLoadState.Unauthorized -> {
+                    Toast.makeText(this, "Không có quyền chỉnh sửa bài đăng này", Toast.LENGTH_SHORT).show()
+                    finish()
+                }
             }
-            val uid = SessionManager.getCurrentUser(this)?.userId
-            if (uid == null || post.ownerId != uid) {
-                Toast.makeText(this, "Không có quyền chỉnh sửa bài đăng này", Toast.LENGTH_SHORT).show()
-                finish()
-                return@observe
-            }
-            loadPost(post)
         }
 
-        viewModel.updateSuccess.observe(this) { success ->
-            if (success) {
-                Toast.makeText(this, "Đã cập nhật bài đăng!", Toast.LENGTH_SHORT).show()
-                setResult(RESULT_OK)
-                finish()
-            } else {
-                Toast.makeText(this, "Lỗi khi cập nhật bài đăng", Toast.LENGTH_SHORT).show()
+        viewModel.saveResult.observe(this) { result ->
+            when (result) {
+                EditPostSaveResult.Success -> {
+                    Toast.makeText(this, "Đã cập nhật bài đăng!", Toast.LENGTH_SHORT).show()
+                    setResult(RESULT_OK)
+                    finish()
+                }
+                is EditPostSaveResult.ValidationError -> {
+                    when (result.field) {
+                        "title" -> binding.edtTitle.error = result.message
+                        "description" -> binding.edtDescription.error = result.message
+                        "location" -> binding.edtLocation.error = result.message
+                        "exchangeNote" -> binding.edtExchangeNote.error = result.message
+                    }
+                }
+                is EditPostSaveResult.Failure -> {
+                    Toast.makeText(this, result.message, Toast.LENGTH_SHORT).show()
+                }
             }
         }
         binding.btnBack.setOnClickListener { finish() }
@@ -161,20 +170,6 @@ class EditPostActivity : AppCompatActivity() {
     }
 
     private fun saveChanges() {
-        val uid = SessionManager.getCurrentUser(this)?.userId
-        if (uid == null) {
-            Toast.makeText(this, "Vui lòng đăng nhập lại", Toast.LENGTH_SHORT).show()
-            finish()
-            return
-        }
-        
-        val title = binding.edtTitle.text.toString().trim()
-        val description = binding.edtDescription.text.toString().trim()
-        val location = binding.edtLocation.text.toString().trim()
-        if (title.length < 3) { binding.edtTitle.error = "Tiêu đề tối thiểu 3 ký tự"; return }
-        if (description.length < 5) { binding.edtDescription.error = "Mô tả tối thiểu 5 ký tự"; return }
-        if (location.isBlank()) { binding.edtLocation.error = "Vui lòng nhập địa điểm"; return }
-        
         val category = when (binding.chipGroupCategory.checkedChipId) {
             R.id.chipTech -> "tech"
             R.id.chipDorm -> "dorm"
@@ -182,14 +177,19 @@ class EditPostActivity : AppCompatActivity() {
             R.id.chipStudyLegacy -> "study"
             else -> "books"
         }
-        
-        val exchange = isExchange
-        val exchangeNote = binding.edtExchangeNote.text.toString().trim()
-        if (exchange && exchangeNote.isBlank()) {
-            binding.edtExchangeNote.error = "Nhập món đồ muốn trao đổi"
-            return
-        }
-        
-        viewModel.updatePost(postId, title, description, category, imageUrl)
+
+        val postType = if (isExchange) PostType.EXCHANGE else PostType.GIVE_AWAY
+
+        viewModel.updatePost(
+            postId = postId,
+            title = binding.edtTitle.text.toString(),
+            description = binding.edtDescription.text.toString(),
+            location = binding.edtLocation.text.toString(),
+            categoryId = category,
+            conditionPercent = binding.sliderCondition.value.toInt(),
+            postType = postType,
+            exchangeNote = binding.edtExchangeNote.text.toString(),
+            imageUrl = imageUrl
+        )
     }
 }

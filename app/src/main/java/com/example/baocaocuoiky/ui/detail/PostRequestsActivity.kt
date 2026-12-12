@@ -15,7 +15,6 @@ import com.example.baocaocuoiky.R
 import com.example.baocaocuoiky.data.model.ExchangeRequest
 import com.example.baocaocuoiky.data.model.PostType
 import com.example.baocaocuoiky.data.model.RequestStatus
-import com.example.baocaocuoiky.data.repository.UserRepository
 import com.example.baocaocuoiky.databinding.ActivityPostRequestsBinding
 import com.example.baocaocuoiky.databinding.DialogAcceptSuccessBinding
 import com.example.baocaocuoiky.databinding.DialogRejectRequestBinding
@@ -74,11 +73,31 @@ class PostRequestsActivity : AppCompatActivity() {
         }
 
         viewModel.requests.observe(this) { list ->
-            val pendingCount = list.count { it.requestStatus == RequestStatus.PENDING }
+            val pendingCount = list.count { it.request.requestStatus == RequestStatus.PENDING }
             binding.tvPendingCount.text = "$pendingCount yêu cầu đang chờ"
 
             adapter.updateData(list)
             binding.tvEmptyRequests.visibility = if (list.isEmpty()) View.VISIBLE else View.GONE
+        }
+
+        viewModel.actionResult.observe(this) { result ->
+            result ?: return@observe
+            when (result) {
+                is PostRequestActionResult.AcceptSuccess -> {
+                    showAcceptSuccessDialog(
+                        postTitle = result.postTitle,
+                        requesterName = result.requesterName,
+                        zaloPhone = result.zaloPhone
+                    )
+                }
+                PostRequestActionResult.RejectSuccess -> {
+                    Toast.makeText(this, "Đã từ chối yêu cầu!", Toast.LENGTH_SHORT).show()
+                }
+                is PostRequestActionResult.Failure -> {
+                    Toast.makeText(this, result.message, Toast.LENGTH_SHORT).show()
+                }
+            }
+            viewModel.clearActionResult()
         }
     }
 
@@ -97,25 +116,24 @@ class PostRequestsActivity : AppCompatActivity() {
                     return@setPositiveButton
                 }
                 viewModel.rejectRequest(req.requestId, reason)
-                Toast.makeText(this, "Đã từ chối yêu cầu!", Toast.LENGTH_SHORT).show()
             }
             .show()
     }
 
     private fun confirmAccept(req: ExchangeRequest) {
-        viewModel.acceptRequest(postId, req.requestId)
+        viewModel.acceptRequest(postId, req)
+    }
 
-        val post = viewModel.post.value
-        val postTitle = post?.title ?: "món đồ"
-        
-        val userRepository = UserRepository()
-        val requester = userRepository.getUserById(req.requesterId)
-        val zaloPhone = requester?.zaloPhone?.ifBlank { requester.phone } ?: "0796658054"
-        val shortName = req.requesterName.trim().substringAfterLast(" ")
+    private fun showAcceptSuccessDialog(
+        postTitle: String,
+        requesterName: String,
+        zaloPhone: String
+    ) {
+        val shortName = requesterName.trim().substringAfterLast(" ")
 
         val dialogBinding = DialogAcceptSuccessBinding.inflate(layoutInflater)
         dialogBinding.tvSuccessBody.text =
-            "Bạn đã chấp nhận yêu cầu của ${req.requesterName}. Trạng thái bài đăng \"$postTitle\" đã tự động cập nhật sang ĐÃ HOÀN TẤT"
+            "Bạn đã chấp nhận yêu cầu của $requesterName. Trạng thái bài đăng \"$postTitle\" đã tự động cập nhật sang ĐÃ HOÀN TẤT (+20 Điểm Sống Xanh)"
         dialogBinding.tvZaloNotice.text =
             "Số Zalo của bạn $shortName: $zaloPhone\nHãy liên hệ để hẹn thời gian, địa điểm bàn giao đồ nhé!"
 

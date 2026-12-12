@@ -1,10 +1,13 @@
 package com.example.baocaocuoiky.ui.auth
 
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.LiveData
 import androidx.lifecycle.MutableLiveData
-import androidx.lifecycle.ViewModel
-import com.example.baocaocuoiky.data.repository.UserRepository
 import com.example.baocaocuoiky.data.model.User
+import com.example.baocaocuoiky.data.repository.SessionRepository
+import com.example.baocaocuoiky.data.repository.SessionRestoreResult
+import com.example.baocaocuoiky.data.repository.UserRepository
 
 sealed class LoginResult {
     data class Success(val user: User) : LoginResult()
@@ -12,18 +15,35 @@ sealed class LoginResult {
     data class AccountLocked(val userName: String) : LoginResult()
 }
 
-class LoginViewModel(
+class LoginViewModel(application: Application) : AndroidViewModel(application) {
+
     private val userRepository: UserRepository = UserRepository()
-) : ViewModel() {
-    
+    private val sessionRepository: SessionRepository = SessionRepository(application)
+
     private val _loginResult = MutableLiveData<LoginResult>()
     val loginResult: LiveData<LoginResult> = _loginResult
-    
+
+    private val _restoredUser = MutableLiveData<User?>()
+    val restoredUser: LiveData<User?> = _restoredUser
+
     private val _isLoading = MutableLiveData<Boolean>()
     val isLoading: LiveData<Boolean> = _isLoading
-    
+
+    fun checkExistingSession(): User? {
+        return when (val result = sessionRepository.restoreSession()) {
+            is SessionRestoreResult.Active -> {
+                _restoredUser.value = result.user
+                result.user
+            }
+            is SessionRestoreResult.Locked -> {
+                _loginResult.value = LoginResult.AccountLocked(result.userName)
+                null
+            }
+            SessionRestoreResult.None -> null
+        }
+    }
+
     fun login(email: String, password: String) {
-        // Validation
         if (email.isBlank()) {
             _loginResult.value = LoginResult.Error("Vui lòng nhập email!")
             return
@@ -32,19 +52,19 @@ class LoginViewModel(
             _loginResult.value = LoginResult.Error("Vui lòng nhập mật khẩu!")
             return
         }
-        
+
         _isLoading.value = true
-        
-        // Thực hiện login
+
         val user = userRepository.login(email.trim(), password)
-        
+
         _isLoading.value = false
-        
+
         if (user != null) {
             if (user.isLocked) {
                 _loginResult.value = LoginResult.AccountLocked(user.fullName)
             } else {
-                _loginResult.value = LoginResult.Success(user)
+                val restored = sessionRepository.saveLoggedInUser(user)
+                _loginResult.value = LoginResult.Success(restored)
             }
         } else {
             _loginResult.value = LoginResult.Error("Email hoặc mật khẩu chưa đúng!")

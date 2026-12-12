@@ -1,54 +1,78 @@
 package com.example.baocaocuoiky.ui.detail
 
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.LiveData
 import androidx.lifecycle.MutableLiveData
-import androidx.lifecycle.ViewModel
 import com.example.baocaocuoiky.data.model.ExchangeRequest
 import com.example.baocaocuoiky.data.model.Post
+import com.example.baocaocuoiky.data.model.PostStatus
 import com.example.baocaocuoiky.data.model.User
 import com.example.baocaocuoiky.data.repository.PostRepository
 import com.example.baocaocuoiky.data.repository.RequestRepository
+import com.example.baocaocuoiky.data.repository.SessionRepository
 
-class PostDetailViewModel(
-    private val postRepository: PostRepository = PostRepository(),
+data class PostDetailUiState(
+    val post: Post,
+    val currentUser: User,
+    val isOwner: Boolean,
+    val isFavorite: Boolean,
+    val myRequest: ExchangeRequest?,
+    val canSendRequest: Boolean
+)
+
+class PostDetailViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val postRepository: PostRepository = PostRepository()
     private val requestRepository: RequestRepository = RequestRepository()
-) : ViewModel() {
+    private val sessionRepository: SessionRepository = SessionRepository(application)
 
-    private val _post = MutableLiveData<Post?>()
-    val post: LiveData<Post?> = _post
+    private val _uiState = MutableLiveData<PostDetailUiState?>()
+    val uiState: LiveData<PostDetailUiState?> = _uiState
 
-    private val _isFavorite = MutableLiveData<Boolean>()
-    val isFavorite: LiveData<Boolean> = _isFavorite
-
-    private val _myRequest = MutableLiveData<ExchangeRequest?>()
-    val myRequest: LiveData<ExchangeRequest?> = _myRequest
-
-    fun loadPost(postId: String, currentUserId: String) {
+    fun loadPost(postId: String) {
+        val currentUser = sessionRepository.getCurrentUser()
         val loadedPost = postRepository.getPostById(postId)
-        _post.value = loadedPost
-        
-        if (loadedPost != null) {
-            _isFavorite.value = postRepository.isFavorite(postId)
-            _myRequest.value = requestRepository.getRequestsByRequester(currentUserId)
-                .firstOrNull { it.postId == postId }
+        if (currentUser == null || loadedPost == null) {
+            _uiState.value = null
+            return
         }
+
+        val isOwner = loadedPost.ownerId == currentUser.userId
+        val isFav = postRepository.isFavorite(currentUser.userId, postId)
+        val myRequest = requestRepository.getRequestsByRequester(currentUser.userId)
+            .firstOrNull { it.postId == postId }
+        val canSend = !isOwner && myRequest == null && loadedPost.postStatus == PostStatus.AVAILABLE
+
+        _uiState.value = PostDetailUiState(
+            post = loadedPost,
+            currentUser = currentUser,
+            isOwner = isOwner,
+            isFavorite = isFav,
+            myRequest = myRequest,
+            canSendRequest = canSend
+        )
     }
 
-    fun toggleFavorite(postId: String) {
-        val newFavoriteState = postRepository.toggleFavorite(postId)
-        _isFavorite.value = newFavoriteState
+    fun toggleFavorite(postId: String): Boolean? {
+        val currentUser = sessionRepository.getCurrentUser() ?: return null
+        val newFavoriteState = postRepository.toggleFavorite(currentUser.userId, postId)
+        _uiState.value = _uiState.value?.copy(isFavorite = newFavoriteState)
+        return newFavoriteState
     }
 
-    fun sendRequest(post: Post, requester: User, message: String): ExchangeRequest? {
-        val request = requestRepository.sendRequest(post, requester, message)
-        if (request != null) {
-            _myRequest.value = request
-        }
-        return request
+    fun sendRequest(postId: String, message: String): Boolean {
+        val currentUser = sessionRepository.getCurrentUser() ?: return false
+        val post = postRepository.getPostById(postId) ?: return false
+        val request = requestRepository.sendRequest(post, currentUser, message)
+        loadPost(postId)
+        return request != null
     }
 
-    fun cancelRequest(requestId: String) {
-        requestRepository.cancelRequest(requestId)
-        _myRequest.value = null
+    fun cancelRequest(postId: String, requestId: String): Boolean {
+        val currentUser = sessionRepository.getCurrentUser() ?: return false
+        val cancelled = requestRepository.cancelRequest(requestId, actingUserId = currentUser.userId)
+        loadPost(postId)
+        return cancelled
     }
 }

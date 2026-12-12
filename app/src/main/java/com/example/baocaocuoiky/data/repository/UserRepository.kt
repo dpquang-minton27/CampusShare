@@ -33,4 +33,8 @@ class UserRepository {
     fun getAllUsers(): List<User> {
         return AppDataStore.registeredAccounts.map { it.first }
     }
+
+    fun toggleLockUser(userId: String): Boolean {
+        return AppDataStore.adminToggleLockUser(userId)
+    }
 }

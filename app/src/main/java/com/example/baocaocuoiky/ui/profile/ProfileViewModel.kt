@@ -1,23 +1,42 @@
 package com.example.baocaocuoiky.ui.profile
 
 import android.app.Application
+import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.LiveData
 import androidx.lifecycle.MutableLiveData
-import com.example.baocaocuoiky.data.local.SessionManager
 import com.example.baocaocuoiky.data.model.User
+import com.example.baocaocuoiky.data.repository.SessionRepository
 
 class ProfileViewModel(application: Application) : AndroidViewModel(application) {
-    
+
+    private val sessionRepository: SessionRepository = SessionRepository(application)
+
     private val _currentUser = MutableLiveData<User?>()
     val currentUser: LiveData<User?> = _currentUser
-    
+
+    private val _avatarUri = MutableLiveData<Uri?>()
+    val avatarUri: LiveData<Uri?> = _avatarUri
+
     fun loadCurrentUser() {
-        _currentUser.value = SessionManager.getCurrentUser(getApplication())
+        val user = sessionRepository.getCurrentUser()
+        _currentUser.value = user
+        _avatarUri.value = user?.let { sessionRepository.getAvatarUri(it.userId) }
     }
-    
+
+    fun updateAvatar(uri: Uri): Boolean {
+        val user = _currentUser.value ?: sessionRepository.getCurrentUser() ?: return false
+        if (!sessionRepository.grantAvatarRead(uri)) {
+            return false
+        }
+        sessionRepository.saveAvatar(user.userId, uri)
+        _avatarUri.value = uri
+        return true
+    }
+
     fun logout() {
-        SessionManager.clearSession(getApplication())
+        sessionRepository.clearSession()
         _currentUser.value = null
+        _avatarUri.value = null
     }
 }

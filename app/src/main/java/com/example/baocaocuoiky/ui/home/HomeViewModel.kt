@@ -33,12 +33,15 @@ class HomeViewModel(
     }
     
     fun loadPosts() {
-        val categoryFilter = _selectedCategoryId.value
+        val categoryFilter = postRepository.normalizeCategoryId(_selectedCategoryId.value)
         val query = normalizeText(_searchQuery.value.orEmpty())
         
         val filtered = postRepository.getAllPosts()
             .filter { it.postStatus == PostStatus.AVAILABLE }
-            .filter { categoryFilter == null || it.categoryId == categoryFilter }
+            .filter {
+                categoryFilter == null ||
+                    postRepository.normalizeCategoryId(it.categoryId) == categoryFilter
+            }
             .filter {
                 query.isEmpty() ||
                     normalizeText(it.title).contains(query) ||

@@ -9,7 +9,6 @@ import androidx.activity.viewModels
 import androidx.appcompat.app.AppCompatActivity
 import com.bumptech.glide.Glide
 import com.example.baocaocuoiky.R
-import com.example.baocaocuoiky.data.local.SessionManager
 import com.example.baocaocuoiky.data.model.PostType
 import com.example.baocaocuoiky.databinding.ActivityCreatePostBinding
 
@@ -52,11 +51,6 @@ class CreatePostActivity : AppCompatActivity() {
                 is CreatePostResult.Success -> {
                     val msg = if (editingPostId == null) "Đăng tin thành công! +10 Điểm Sống Xanh" else "Đã cập nhật bài đăng!"
                     Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
-                    // Update session green points
-                    val current = SessionManager.getCurrentUser(this)
-                    if (current != null) {
-                        SessionManager.saveUser(this, current.copy(greenPoints = result.greenPoints))
-                    }
                     finish()
                 }
                 is CreatePostResult.ValidationError -> {
@@ -66,6 +60,9 @@ class CreatePostActivity : AppCompatActivity() {
                         "description" -> binding.edtDescription.error = result.message
                         "exchangeNote" -> binding.edtExchangeNote.error = result.message
                     }
+                }
+                is CreatePostResult.Error -> {
+                    Toast.makeText(this, result.message, Toast.LENGTH_SHORT).show()
                 }
             }
         }
@@ -176,25 +173,19 @@ class CreatePostActivity : AppCompatActivity() {
     }
 
     private fun savePost() {
-        val currentUser = SessionManager.getCurrentUser(this) ?: run {
-            Toast.makeText(this, "Vui lòng đăng nhập để đăng tin.", Toast.LENGTH_SHORT).show()
-            return
-        }
-        
         val (catId, catName) = when (binding.chipGroupPostCat.checkedChipId) {
             R.id.chipPostTech -> "tech" to "Thiết bị điện tử"
             R.id.chipPostDorm -> "dorm" to "Đồ dùng KTX"
             R.id.chipPostStudy -> "study" to "Đồ cá nhân"
             else -> "books" to "Giáo trình"
         }
-        
+
         val isExchange = binding.chipGroupPostType.checkedRadioButtonId == R.id.chipPostExchange
         val postType = if (isExchange) PostType.EXCHANGE else PostType.GIVE_AWAY
-        
+
         val images = selectedImageUris.take(3).ifEmpty { listOf(DEFAULT_SAMPLE_IMAGE) }
-        
+
         viewModel.createOrUpdatePost(
-            currentUser = currentUser,
             editingPostId = editingPostId,
             title = binding.edtTitle.text.toString(),
             location = binding.edtLocation.text.toString(),

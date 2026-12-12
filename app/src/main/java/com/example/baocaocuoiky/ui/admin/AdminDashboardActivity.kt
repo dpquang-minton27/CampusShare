@@ -14,9 +14,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.example.baocaocuoiky.R
-import com.example.baocaocuoiky.data.local.SessionManager
 import com.example.baocaocuoiky.data.model.Post
-import com.example.baocaocuoiky.data.model.PostStatus
 import com.example.baocaocuoiky.databinding.ActivityAdminDashboardBinding
 import com.example.baocaocuoiky.databinding.DialogAdminRejectBinding
 import com.example.baocaocuoiky.ui.auth.LoginActivity
@@ -95,7 +93,7 @@ class AdminDashboardActivity : AppCompatActivity() {
         })
 
         binding.btnAdminLogout.setOnClickListener {
-            SessionManager.clearSession(this)
+            viewModel.logout()
             startActivity(Intent(this, LoginActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
             })
