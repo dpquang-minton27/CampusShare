@@ -5,14 +5,18 @@ import com.example.baocaocuoiky.data.model.Post
 import com.example.baocaocuoiky.data.model.PostStatus
 import com.example.baocaocuoiky.data.model.PostType
 import com.example.baocaocuoiky.data.model.RequestStatus
+import com.example.baocaocuoiky.data.model.User
 import com.example.baocaocuoiky.data.repository.PostRepository
 import com.example.baocaocuoiky.data.repository.RequestRepository
+import com.example.baocaocuoiky.data.repository.SessionRepository
+import com.example.baocaocuoiky.data.repository.SessionRestoreResult
 import com.example.baocaocuoiky.data.repository.UserRepository
 import com.example.baocaocuoiky.ui.home.SearchFilters
 import com.example.baocaocuoiky.ui.home.SearchViewModel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -229,5 +233,123 @@ class CampusShareMvvmUnitTest {
         val locked = userRepository.login("2315053122045@sv.ute.udn.vn", "123456")
         assertNotNull(locked)
         assertTrue(locked!!.isLocked)
+    }
+
+    // --- 6. Fail-closed blank/invalid actingUserId on user writes ---
+
+    @Test
+    fun repositories_blankActingUserId_isRejectedAcrossWriteOperations() {
+        val testPostId = "p_unit_auth_1"
+        val owner = userRepository.getUserById("u1")!!
+        val u2 = userRepository.getUserById("u2")!!
+        val post = Post(
+            postId = testPostId,
+            ownerId = owner.userId,
+            ownerName = owner.fullName,
+            categoryId = "books",
+            categoryName = "Giáo trình",
+            title = "Sách kiểm tra quyền",
+            description = "Mô tả sách kiểm tra quyền sở hữu",
+            conditionPercent = 85,
+            pickupLocation = "Thư viện",
+            postType = PostType.GIVE_AWAY,
+            postStatus = PostStatus.AVAILABLE
+        )
+        postRepository.createPost(post)
+        try {
+            val req = requestRepository.sendRequest(post, u2, "Em xin nhận ạ")!!
+            assertFalse(requestRepository.acceptRequest(testPostId, req.requestId, actingUserId = ""))
+            assertFalse(requestRepository.rejectRequest(req.requestId, "Lý do", actingUserId = ""))
+            assertFalse(requestRepository.cancelRequest(req.requestId, actingUserId = ""))
+            assertFalse(postRepository.updatePost(post.copy(title = "Hack"), actingUserId = ""))
+            assertFalse(postRepository.deletePost(testPostId, actingUserId = ""))
+        } finally {
+            postRepository.adminDeletePost(testPostId)
+        }
+    }
+
+    // --- 7. Session restoration rejects missing or locked accounts & uses storeUser as base ---
+
+    @Test
+    fun sessionRestore_missingAccountInStore_returnsNone() {
+        val staleSaved = User(userId = "u_deleted_after_restart", fullName = "Ghost User")
+        val result = SessionRepository.resolveSession(savedUser = staleSaved, storeUser = null)
+        assertEquals(SessionRestoreResult.None, result)
+    }
+
+    @Test
+    fun sessionRestore_lockedAccount_returnsLocked() {
+        val saved = User(userId = "u_locked", fullName = "Lê Văn Hoàng", isLocked = false)
+        val store = User(userId = "u_locked", fullName = "Lê Văn Hoàng", isLocked = true)
+        val result = SessionRepository.resolveSession(savedUser = saved, storeUser = store)
+        assertTrue(result is SessionRestoreResult.Locked)
+    }
+
+    @Test
+    fun sessionRestore_activeAccount_usesStoreUserAsBaseAndPreservesImmutableFields() {
+        val staleSaved = User(
+            userId = "u1",
+            fullName = "Tên cũ",
+            studentId = "FAKE_MSV",
+            email = "fake@sv.ute.udn.vn",
+            greenPoints = 10,
+            role = "ADMIN"
+        )
+        val store = User(
+            userId = "u1",
+            fullName = "Nguyễn Tấn Thắng",
+            studentId = "2415141122119",
+            className = "126LTTD01",
+            email = "2415141122119@sv.ute.udn.vn",
+            greenPoints = 150,
+            role = "STUDENT",
+            isLocked = false
+        )
+        val result = SessionRepository.resolveSession(savedUser = staleSaved, storeUser = store) { base ->
+            base.copy(fullName = "Nguyễn Tấn Thắng (Updated)", phone = "0901234567")
+        }
+        assertTrue(result is SessionRestoreResult.Active)
+        val active = (result as SessionRestoreResult.Active).user
+        assertEquals("Nguyễn Tấn Thắng (Updated)", active.fullName)
+        assertEquals("0901234567", active.phone)
+        assertEquals("2415141122119", active.studentId)
+        assertEquals("2415141122119@sv.ute.udn.vn", active.email)
+        assertEquals(150, active.greenPoints)
+        assertEquals("STUDENT", active.role)
+    }
+
+    // --- 8. Atomic createPostAndAwardPoints in data layer ---
+
+    @Test
+    fun postRepository_createPostAndAwardPoints_awardsPointsAtomicallyAndRejectsLockedUser() {
+        val owner = userRepository.getUserById("u1")!!
+        val initialPoints = owner.greenPoints
+        val newPostId = "p_unit_create_1"
+        val validPost = Post(
+            postId = newPostId,
+            ownerId = owner.userId,
+            ownerName = owner.fullName,
+            categoryId = "personal",
+            title = "Balo sinh viên mới",
+            description = "Balo còn mới 95% tặng bạn cần",
+            conditionPercent = 95,
+            pickupLocation = "Sảnh Khu A",
+            postType = PostType.GIVE_AWAY,
+            postStatus = PostStatus.AVAILABLE
+        )
+        try {
+            val newPoints = postRepository.createPostAndAwardPoints(validPost, actingUserId = owner.userId)
+            assertEquals(initialPoints + 10, newPoints)
+            assertEquals(initialPoints + 10, userRepository.getUserById("u1")!!.greenPoints)
+            assertEquals("study", postRepository.getPostById(newPostId)?.categoryId)
+
+            // Locked user must be rejected
+            val lockedPost = validPost.copy(postId = "p_unit_locked_1", ownerId = "u_locked")
+            assertNull(postRepository.createPostAndAwardPoints(lockedPost, actingUserId = "u_locked"))
+            assertNull(postRepository.getPostById("p_unit_locked_1"))
+        } finally {
+            postRepository.adminDeletePost(newPostId)
+            AppDataStore.updateUser(userRepository.getUserById("u1")!!.copy(greenPoints = initialPoints))
+        }
     }
 }

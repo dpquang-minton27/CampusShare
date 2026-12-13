@@ -23,11 +23,6 @@ class ForgotPasswordActivity : AppCompatActivity() {
     private val viewModel: ForgotPasswordViewModel by viewModels()
     private lateinit var otpBoxes: List<EditText>
     private var timer: CountDownTimer? = null
-
-    private var targetUserId: String = ""
-    private var pendingNewPassword: String = ""
-    private var generatedOtp: String = ""
-    private var isOtpStep = false
     private var canResend = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -57,50 +52,72 @@ class ForgotPasswordActivity : AppCompatActivity() {
         setupOtpInputs()
         setupKeyboardSafeScrolling()
 
-        // Observe ViewModel results
-        viewModel.result.observe(this) { result ->
-            when (result) {
-                is ForgotPasswordResult.UserFound -> {
-                    targetUserId = result.user.userId
-                    binding.tvMaskedEmail.text = maskEmail(result.user.email)
-                    showStep2Otp()
-                    sendOtpCode()
+        // Observe ViewModel state
+        viewModel.uiState.observe(this) { state ->
+            binding.tvMaskedEmail.text = state.maskedEmail
+            if (state.isOtpStep) {
+                binding.layoutStep1Forgot.visibility = View.GONE
+                binding.layoutStep2Otp.visibility = View.VISIBLE
+                binding.tvBackAction.text = "← Quay lại"
+            } else {
+                timer?.cancel()
+                binding.layoutStep1Forgot.visibility = View.VISIBLE
+                binding.layoutStep2Otp.visibility = View.GONE
+                binding.tvBackAction.text = "← Quay lại Đăng nhập"
+            }
+        }
+
+        // Observe one-shot ViewModel events
+        viewModel.event.observe(this) { event ->
+            event ?: return@observe
+            when (event) {
+                is ForgotPasswordEvent.ValidationError -> {
+                    when (event.field) {
+                        "studentIdOrEmail" -> binding.edtStudentIdOrEmail.error = event.message
+                        "newPassword" -> binding.edtNewPassword.error = event.message
+                        "confirmPassword" -> binding.edtConfirmPassword.error = event.message
+                    }
                 }
-                is ForgotPasswordResult.UserNotFound -> {
-                    binding.edtStudentIdOrEmail.error = "Không tìm thấy tài khoản sinh viên UTE này"
+                is ForgotPasswordEvent.OtpSent -> {
+                    otpBoxes.forEach { it.setText("") }
+                    otpBoxes[0].requestFocus()
+                    // Hiển thị mã OTP qua Toast để dễ kiểm thử trên máy ảo
+                    Toast.makeText(this, "Mã OTP gửi tới email UTE: ${event.demoOtp}", Toast.LENGTH_LONG).show()
+                    startCountdown()
                 }
-                is ForgotPasswordResult.OtpValid -> {
-                    // OTP đúng, đổi mật khẩu
-                    viewModel.resetPassword(targetUserId, pendingNewPassword)
-                }
-                is ForgotPasswordResult.OtpInvalid -> {
+                ForgotPasswordEvent.OtpInvalid -> {
                     Toast.makeText(this, "Mã OTP không đúng. Vui lòng thử lại.", Toast.LENGTH_SHORT).show()
                     otpBoxes.forEach { it.setText("") }
                     otpBoxes[0].requestFocus()
                 }
-                is ForgotPasswordResult.PasswordResetSuccess -> {
+                ForgotPasswordEvent.PasswordResetSuccess -> {
                     Toast.makeText(this, "Đổi mật khẩu thành công! Vui lòng đăng nhập lại.", Toast.LENGTH_LONG).show()
                     finish()
                 }
-                is ForgotPasswordResult.Error -> {
-                    Toast.makeText(this, result.message, Toast.LENGTH_SHORT).show()
+                is ForgotPasswordEvent.Error -> {
+                    Toast.makeText(this, event.message, Toast.LENGTH_SHORT).show()
                 }
             }
+            viewModel.clearEvent()
         }
 
         binding.btnSendOtp.setOnClickListener {
-            validateAndGoToOtp()
+            viewModel.requestPasswordReset(
+                studentIdOrEmail = binding.edtStudentIdOrEmail.text.toString(),
+                newPassword = binding.edtNewPassword.text.toString(),
+                confirmPassword = binding.edtConfirmPassword.text.toString()
+            )
         }
 
         binding.tvResendOtp.setOnClickListener {
             if (canResend) {
-                sendOtpCode()
+                viewModel.resendOtp()
             }
         }
 
         binding.tvBackAction.setOnClickListener {
-            if (isOtpStep) {
-                showStep1()
+            if (viewModel.uiState.value?.isOtpStep == true) {
+                viewModel.backToStep1()
             } else {
                 finish()
             }
@@ -126,52 +143,6 @@ class ForgotPasswordActivity : AppCompatActivity() {
                 }
             }
         }
-    }
-
-    private fun validateAndGoToOtp() {
-        val input = binding.edtStudentIdOrEmail.text.toString().trim()
-        val newPass = binding.edtNewPassword.text.toString()
-        val confirmPass = binding.edtConfirmPassword.text.toString()
-
-        if (input.isEmpty()) {
-            binding.edtStudentIdOrEmail.error = "Vui lòng nhập MSSV hoặc Email UTE"
-            return
-        }
-        if (newPass.length < 6) {
-            binding.edtNewPassword.error = "Mật khẩu mới phải từ 6 ký tự trở lên"
-            return
-        }
-        if (newPass != confirmPass) {
-            binding.edtConfirmPassword.error = "Mật khẩu xác nhận không khớp"
-            return
-        }
-
-        pendingNewPassword = newPass
-        viewModel.findUser(input)
-    }
-
-    private fun showStep1() {
-        isOtpStep = false
-        timer?.cancel()
-        binding.layoutStep1Forgot.visibility = View.VISIBLE
-        binding.layoutStep2Otp.visibility = View.GONE
-        binding.tvBackAction.text = "← Quay lại Đăng nhập"
-    }
-
-    private fun showStep2Otp() {
-        isOtpStep = true
-        binding.layoutStep1Forgot.visibility = View.GONE
-        binding.layoutStep2Otp.visibility = View.VISIBLE
-        binding.tvBackAction.text = "← Quay lại"
-        otpBoxes.forEach { it.setText("") }
-        otpBoxes[0].requestFocus()
-    }
-
-    private fun sendOtpCode() {
-        generatedOtp = (100000..999999).random().toString()
-        // Hiển thị mã OTP qua Toast để dễ kiểm thử trên máy ảo
-        Toast.makeText(this, "Mã OTP gửi tới email UTE: $generatedOtp", Toast.LENGTH_LONG).show()
-        startCountdown()
     }
 
     private fun startCountdown() {
@@ -226,15 +197,7 @@ class ForgotPasswordActivity : AppCompatActivity() {
         val enteredOtp = otpBoxes.joinToString("") { it.text.toString() }
         if (enteredOtp.length < 6) return
 
-        viewModel.verifyOtp(enteredOtp, generatedOtp)
-    }
-
-    private fun maskEmail(email: String): String {
-        val parts = email.split("@")
-        if (parts.size != 2) return email
-        val prefix = parts[0]
-        val visible = if (prefix.length > 7) prefix.take(7) else prefix.take(3)
-        return "$visible******@${parts[1]}"
+        viewModel.verifyOtpAndReset(enteredOtp)
     }
 
     override fun onDestroy() {

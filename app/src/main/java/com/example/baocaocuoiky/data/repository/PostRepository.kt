@@ -24,12 +24,17 @@ class PostRepository {
     fun createPost(post: Post) {
         AppDataStore.posts.add(0, post)
     }
-    
-    fun updatePost(post: Post, actingUserId: String? = null): Boolean {
+
+    fun createPostAndAwardPoints(post: Post, actingUserId: String): Int? {
+        return AppDataStore.createPostAndAwardPoints(post, actingUserId)
+    }
+
+    fun updatePost(post: Post, actingUserId: String): Boolean {
+        if (actingUserId.isBlank()) return false
         val index = AppDataStore.posts.indexOfFirst { it.postId == post.postId }
         if (index == -1) return false
         val oldPost = AppDataStore.posts[index]
-        if (actingUserId != null && oldPost.ownerId != actingUserId) return false
+        if (oldPost.ownerId != actingUserId) return false
         val normalizedCategoryId = AppDataStore.normalizeCategoryId(post.categoryId) ?: oldPost.categoryId
         val categoryItem = AppDataStore.categories.firstOrNull { it.id == normalizedCategoryId }
         AppDataStore.posts[index] = post.copy(
@@ -39,9 +44,10 @@ class PostRepository {
         return true
     }
 
-    fun deletePost(postId: String, actingUserId: String? = null): Boolean {
+    fun deletePost(postId: String, actingUserId: String): Boolean {
+        if (actingUserId.isBlank()) return false
         val existing = getPostById(postId) ?: return false
-        if (actingUserId != null && existing.ownerId != actingUserId) return false
+        if (existing.ownerId != actingUserId) return false
         AppDataStore.adminDeletePost(postId)
         return true
     }

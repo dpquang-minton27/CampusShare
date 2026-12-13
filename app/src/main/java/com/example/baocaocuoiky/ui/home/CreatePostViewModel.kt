@@ -94,12 +94,13 @@ class CreatePostViewModel(application: Application) : AndroidViewModel(applicati
                 postStatus = PostStatus.AVAILABLE,
                 exchangeNote = exchangeNote.trim()
             )
-            postRepository.createPost(newPost)
-
-            val updatedUser = currentUser.copy(greenPoints = currentUser.greenPoints + 10)
-            sessionRepository.saveCurrentUser(updatedUser)
-
-            _createResult.value = CreatePostResult.Success(updatedUser.greenPoints)
+            val newPoints = postRepository.createPostAndAwardPoints(newPost, currentUser.userId)
+            if (newPoints != null) {
+                sessionRepository.syncCurrentUserFromStore()
+                _createResult.value = CreatePostResult.Success(newPoints)
+            } else {
+                _createResult.value = CreatePostResult.Error("Không thể đăng tin. Vui lòng đăng nhập lại.")
+            }
         } else {
             val existing = postRepository.getPostById(editingPostId)
             if (existing == null) {

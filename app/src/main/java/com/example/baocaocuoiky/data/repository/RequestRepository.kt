@@ -27,15 +27,15 @@ class RequestRepository {
         return AppDataStore.sendRequest(post, requester, message)
     }
     
-    fun cancelRequest(requestId: String, actingUserId: String? = null): Boolean {
+    fun cancelRequest(requestId: String, actingUserId: String): Boolean {
         return AppDataStore.cancelRequest(requestId, actingUserId)
     }
     
-    fun rejectRequest(requestId: String, reason: String, actingUserId: String? = null): Boolean {
+    fun rejectRequest(requestId: String, reason: String, actingUserId: String): Boolean {
         return AppDataStore.rejectRequest(requestId, reason, actingUserId)
     }
     
-    fun acceptRequest(postId: String, requestId: String, actingUserId: String? = null): Boolean {
+    fun acceptRequest(postId: String, requestId: String, actingUserId: String): Boolean {
         return AppDataStore.acceptRequest(postId, requestId, actingUserId)
     }
     

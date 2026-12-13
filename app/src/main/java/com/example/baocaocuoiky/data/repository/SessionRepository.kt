@@ -18,29 +18,30 @@ class SessionRepository(context: Context) {
     private val appContext = context.applicationContext
 
     fun restoreSession(): SessionRestoreResult {
-        val savedUser = SessionManager.getCurrentUser(appContext) ?: return SessionRestoreResult.None
-        val storeUser = AppDataStore.registeredAccounts
-            .firstOrNull { it.first.userId == savedUser.userId }
-            ?.first
-
-        if (storeUser != null && storeUser.isLocked) {
-            SessionManager.clearSession(appContext)
-            return SessionRestoreResult.Locked(storeUser.fullName)
+        val savedUser = SessionManager.getCurrentUser(appContext)
+        val storeUser = savedUser?.let { saved ->
+            AppDataStore.registeredAccounts
+                .firstOrNull { it.first.userId == saved.userId }
+                ?.first
         }
 
-        val mergedBase = if (storeUser != null) {
-            savedUser.copy(
-                greenPoints = storeUser.greenPoints,
-                role = storeUser.role,
-                isLocked = storeUser.isLocked
-            )
-        } else {
-            savedUser
+        val result = resolveSession(savedUser, storeUser) { base ->
+            ProfileLocalStore.applySaved(appContext, base)
         }
-        val restored = ProfileLocalStore.applySaved(appContext, mergedBase)
-        AppDataStore.updateUser(restored)
-        SessionManager.saveUser(appContext, restored)
-        return SessionRestoreResult.Active(restored)
+
+        when (result) {
+            is SessionRestoreResult.Active -> {
+                AppDataStore.updateUser(result.user)
+                SessionManager.saveUser(appContext, result.user)
+            }
+            is SessionRestoreResult.Locked,
+            SessionRestoreResult.None -> {
+                if (savedUser != null) {
+                    SessionManager.clearSession(appContext)
+                }
+            }
+        }
+        return result
     }
 
     fun getCurrentUser(): User? {
@@ -57,11 +58,6 @@ class SessionRepository(context: Context) {
         return restored
     }
 
-    fun saveCurrentUser(user: User) {
-        AppDataStore.updateUser(user)
-        SessionManager.saveUser(appContext, user)
-    }
-
     fun updateProfile(updated: User, pendingAvatarUri: Uri? = null) {
         AppDataStore.updateUser(updated)
         SessionManager.saveUser(appContext, updated)
@@ -72,16 +68,7 @@ class SessionRepository(context: Context) {
     }
 
     fun syncCurrentUserFromStore(): User? {
-        val current = SessionManager.getCurrentUser(appContext) ?: return null
-        val latest = AppDataStore.registeredAccounts
-            .firstOrNull { it.first.userId == current.userId }
-            ?.first ?: current
-        if (latest.isLocked) {
-            SessionManager.clearSession(appContext)
-            return null
-        }
-        SessionManager.saveUser(appContext, latest)
-        return latest
+        return getCurrentUser()
     }
 
     fun getAvatarUri(userId: String): Uri? {
@@ -98,5 +85,35 @@ class SessionRepository(context: Context) {
 
     fun clearSession() {
         SessionManager.clearSession(appContext)
+    }
+
+    companion object {
+        /**
+         * Authoritative session resolution:
+         * - Missing saved session or user no longer present in store -> None (caller clears session)
+         * - User locked in store -> Locked (caller clears session)
+         * - Active user -> uses storeUser as base and merges only allowed local profile overrides.
+         */
+        internal fun resolveSession(
+            savedUser: User?,
+            storeUser: User?,
+            applyLocalOverrides: (User) -> User = { it }
+        ): SessionRestoreResult {
+            if (savedUser == null || storeUser == null) {
+                return SessionRestoreResult.None
+            }
+            if (storeUser.isLocked) {
+                return SessionRestoreResult.Locked(storeUser.fullName)
+            }
+            val merged = applyLocalOverrides(storeUser).copy(
+                userId = storeUser.userId,
+                studentId = storeUser.studentId,
+                email = storeUser.email,
+                greenPoints = storeUser.greenPoints,
+                role = storeUser.role,
+                isLocked = false
+            )
+            return SessionRestoreResult.Active(merged)
+        }
     }
 }

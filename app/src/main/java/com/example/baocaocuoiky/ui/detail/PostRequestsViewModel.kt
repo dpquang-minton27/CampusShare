@@ -51,6 +51,12 @@ class PostRequestsViewModel(application: Application) : AndroidViewModel(applica
 
     fun acceptRequest(postId: String, req: ExchangeRequest) {
         val uid = sessionRepository.getCurrentUser()?.userId
+        if (uid == null) {
+            _actionResult.value = PostRequestActionResult.Failure(
+                "Phiên đăng nhập không hợp lệ. Vui lòng đăng nhập lại."
+            )
+            return
+        }
         val ok = requestRepository.acceptRequest(postId, req.requestId, actingUserId = uid)
         _post.value = postRepository.getPostById(postId)
         _requests.value = buildRows(postId)
@@ -76,6 +82,12 @@ class PostRequestsViewModel(application: Application) : AndroidViewModel(applica
 
     fun rejectRequest(requestId: String, reason: String) {
         val uid = sessionRepository.getCurrentUser()?.userId
+        if (uid == null) {
+            _actionResult.value = PostRequestActionResult.Failure(
+                "Phiên đăng nhập không hợp lệ. Vui lòng đăng nhập lại."
+            )
+            return
+        }
         val ok = requestRepository.rejectRequest(requestId, reason, actingUserId = uid)
         _post.value?.let { currentPost ->
             _requests.value = buildRows(currentPost.postId)

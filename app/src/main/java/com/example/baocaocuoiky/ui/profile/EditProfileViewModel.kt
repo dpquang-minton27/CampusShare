@@ -11,6 +11,7 @@ import com.example.baocaocuoiky.data.repository.SessionRepository
 sealed class UpdateProfileResult {
     object Success : UpdateProfileResult()
     data class ValidationError(val field: String, val message: String) : UpdateProfileResult()
+    data class SessionExpired(val message: String) : UpdateProfileResult()
 }
 
 class EditProfileViewModel(application: Application) : AndroidViewModel(application) {
@@ -77,7 +78,15 @@ class EditProfileViewModel(application: Application) : AndroidViewModel(applicat
         }
 
         // Student ID and email must remain immutable as shown in Figma.
-        val latest = sessionRepository.getCurrentUser() ?: _currentUser.value ?: return
+        // Never fall back to cached _currentUser when session is invalid or account was locked.
+        val latest = sessionRepository.getCurrentUser()
+        if (latest == null) {
+            _currentUser.value = null
+            _updateResult.value = UpdateProfileResult.SessionExpired(
+                "Phiên đăng nhập không hợp lệ hoặc tài khoản đã bị khóa. Vui lòng đăng nhập lại."
+            )
+            return
+        }
         val updated = latest.copy(
             fullName = trimmedName,
             className = trimmedClass,

@@ -75,7 +75,14 @@ class RegisterViewModel(
             role = "STUDENT"
         )
         
-        userRepository.register(newUser, password)
-        _registerResult.value = RegisterResult.Success
+        val registered = userRepository.register(newUser, password)
+        if (registered) {
+            _registerResult.value = RegisterResult.Success
+        } else {
+            _registerResult.value = RegisterResult.Error(
+                "email",
+                "Không thể đăng ký tài khoản. Email có thể đã tồn tại."
+            )
+        }
     }
 }

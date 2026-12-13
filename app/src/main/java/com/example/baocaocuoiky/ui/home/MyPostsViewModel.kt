@@ -21,7 +21,8 @@ data class MyPostRow(
 data class MyPostsState(
     val activePosts: List<MyPostRow>,
     val pendingPosts: List<MyPostRow>,
-    val completedPosts: List<MyPostRow>
+    val completedPosts: List<MyPostRow>,
+    val hiddenPosts: List<MyPostRow> = emptyList()
 )
 
 class MyPostsViewModel(application: Application) : AndroidViewModel(application) {
@@ -42,7 +43,7 @@ class MyPostsViewModel(application: Application) : AndroidViewModel(application)
             val postRequests = requestsByPost[post.postId].orEmpty()
             MyPostRow(
                 post = post,
-                totalRequests = maxOf(postRequests.size, post.requestCount),
+                totalRequests = postRequests.size,
                 pendingRequests = postRequests.count { it.requestStatus == RequestStatus.PENDING },
                 winnerName = postRequests
                     .firstOrNull { it.requestStatus == RequestStatus.ACCEPTED }
@@ -51,16 +52,13 @@ class MyPostsViewModel(application: Application) : AndroidViewModel(application)
         }
 
         val active = rows.filter { it.post.postStatus == PostStatus.AVAILABLE }
+        val pending = rows.filter { it.post.postStatus == PostStatus.PENDING }
         val completed = rows.filter {
             it.post.postStatus == PostStatus.TAKEN || it.post.postStatus == PostStatus.EXCHANGED
         }
-        val pending = rows.filter {
-            it.post.postStatus != PostStatus.AVAILABLE &&
-                it.post.postStatus != PostStatus.TAKEN &&
-                it.post.postStatus != PostStatus.EXCHANGED
-        }
+        val hidden = rows.filter { it.post.postStatus == PostStatus.HIDDEN }
 
-        _postsState.value = MyPostsState(active, pending, completed)
+        _postsState.value = MyPostsState(active, pending, completed, hidden)
     }
 
     fun deletePost(postId: String): Boolean {

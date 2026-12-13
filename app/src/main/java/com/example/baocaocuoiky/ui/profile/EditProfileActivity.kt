@@ -94,6 +94,10 @@ class EditProfileActivity : AppCompatActivity() {
                         }
                     }
                 }
+                is UpdateProfileResult.SessionExpired -> {
+                    Toast.makeText(this, result.message, Toast.LENGTH_LONG).show()
+                    finish()
+                }
             }
         }
 

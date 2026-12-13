@@ -54,7 +54,15 @@ class PostDetailActivity : AppCompatActivity() {
 
         // Setup observers
         viewModel.uiState.observe(this) { state ->
-            if (state == null) return@observe
+            if (state == null) {
+                Toast.makeText(
+                    this,
+                    "Không tìm thấy bài đăng hoặc phiên đăng nhập không hợp lệ.",
+                    Toast.LENGTH_SHORT
+                ).show()
+                finish()
+                return@observe
+            }
             displayPost(state)
             updateFavoriteIcon(state.isFavorite)
             updateRequestUI(state)

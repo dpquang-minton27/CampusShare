@@ -388,9 +388,37 @@ object AppDataStore {
         return req
     }
 
-    fun cancelRequest(requestId: String, actingUserId: String? = null): Boolean {
+    fun createPostAndAwardPoints(
+        post: Post,
+        actingUserId: String,
+        rewardPoints: Int = 10
+    ): Int? {
+        if (actingUserId.isBlank() || post.ownerId != actingUserId) return null
+        val ownerIdx = registeredAccounts.indexOfFirst { it.first.userId == actingUserId }
+        if (ownerIdx == -1) return null
+        val (owner, pass) = registeredAccounts[ownerIdx]
+        if (owner.isLocked) return null
+
+        val normalizedCategory = normalizeCategoryId(post.categoryId) ?: post.categoryId
+        val categoryName = post.categoryName.ifBlank {
+            categories.firstOrNull { it.id == normalizedCategory }?.name ?: ""
+        }
+        posts.add(
+            0,
+            post.copy(
+                categoryId = normalizedCategory,
+                categoryName = categoryName
+            )
+        )
+        val updatedOwner = owner.copy(greenPoints = owner.greenPoints + rewardPoints)
+        registeredAccounts[ownerIdx] = updatedOwner to pass
+        return updatedOwner.greenPoints
+    }
+
+    fun cancelRequest(requestId: String, actingUserId: String): Boolean {
+        if (actingUserId.isBlank()) return false
         val req = requests.firstOrNull { it.requestId == requestId } ?: return false
-        if (actingUserId != null && req.requesterId != actingUserId) return false
+        if (req.requesterId != actingUserId) return false
         if (req.requestStatus != RequestStatus.PENDING) return false
         req.requestStatus = RequestStatus.CANCELLED
         val pIdx = posts.indexOfFirst { it.postId == req.postId }
@@ -404,10 +432,11 @@ object AppDataStore {
     fun rejectRequest(
         requestId: String,
         reason: String = "Chủ bài đăng đã từ chối",
-        actingUserId: String? = null
+        actingUserId: String
     ): Boolean {
+        if (actingUserId.isBlank()) return false
         val req = requests.firstOrNull { it.requestId == requestId } ?: return false
-        if (actingUserId != null && req.ownerId != actingUserId) return false
+        if (req.ownerId != actingUserId) return false
         if (req.requestStatus != RequestStatus.PENDING) return false
         req.requestStatus = RequestStatus.REJECTED
         req.rejectReason = reason
@@ -415,13 +444,14 @@ object AppDataStore {
     }
 
     /** Chấp nhận 1 người nhận duy nhất: khóa bài đăng, từ chối các yêu cầu còn lại và cộng +20 Điểm Sống Xanh cho chủ bài */
-    fun acceptRequest(postId: String, requestId: String, actingUserId: String? = null): Boolean {
+    fun acceptRequest(postId: String, requestId: String, actingUserId: String): Boolean {
+        if (actingUserId.isBlank()) return false
         val winner = requests.firstOrNull { it.requestId == requestId && it.postId == postId } ?: return false
         val postIdx = posts.indexOfFirst { it.postId == postId }
         if (postIdx == -1) return false
 
         val post = posts[postIdx]
-        if (actingUserId != null && post.ownerId != actingUserId) return false
+        if (post.ownerId != actingUserId) return false
         if (post.postStatus != PostStatus.AVAILABLE || winner.requestStatus != RequestStatus.PENDING) {
             return false
         }
