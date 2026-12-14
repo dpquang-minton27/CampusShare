@@ -1,17 +1,12 @@
 package com.example.baocaocuoiky.data.repository
 
-import androidx.lifecycle.LiveData
 import com.example.baocaocuoiky.data.local.AppDataStore
+import com.example.baocaocuoiky.data.local.LocalMediaStore
 import com.example.baocaocuoiky.data.model.Post
 import com.example.baocaocuoiky.data.model.PostStatus
-import com.example.baocaocuoiky.data.remote.FirebaseStorageService
-import com.example.baocaocuoiky.data.remote.FirebaseSyncManager
 
 class PostRepository {
 
-    val syncVersion: LiveData<Long>
-        get() = FirebaseSyncManager.syncVersion
-    
     fun getAllPosts(): List<Post> {
         return AppDataStore.posts.toList()
     }
@@ -30,6 +25,7 @@ class PostRepository {
     
     fun createPost(post: Post) {
         AppDataStore.posts.add(0, post)
+        AppDataStore.persist()
     }
 
     fun createPostAndAwardPoints(post: Post, actingUserId: String): Int? {
@@ -63,12 +59,12 @@ class PostRepository {
             exchangeNote = post.exchangeNote.trim()
         )
         AppDataStore.posts[index] = updated
-        FirebaseSyncManager.syncPost(updated)
+        AppDataStore.persist()
         return true
     }
 
     fun uploadPostImages(postId: String, rawUris: List<String>, onComplete: (List<String>) -> Unit) {
-        FirebaseStorageService.uploadPostImages(postId, rawUris, onComplete)
+        LocalMediaStore.persistPostImages(postId, rawUris, onComplete)
     }
 
     fun deletePost(postId: String, actingUserId: String): Boolean {

@@ -1,10 +1,140 @@
 package com.example.baocaocuoiky.data.local
 
 import com.example.baocaocuoiky.data.model.*
-import com.example.baocaocuoiky.data.remote.FirebaseSyncManager
+import android.content.Context
+import android.content.SharedPreferences
+import android.util.Log
+import org.json.JSONArray
+import org.json.JSONObject
 import java.util.UUID
 
 // Đặt ngay phía trên dòng: object AppDataStore {
+
+    private const val TAG = "AppDataStore"
+    private const val PREF_NAME = "campus_share_local_database"
+    private const val STATE_KEY = "state_v1"
+    private const val BACKUP_KEY = "state_backup_v1"
+    @Volatile private var preferences: SharedPreferences? = null
+    private val encodedPasswords = mutableMapOf<String, String>()
+
+    @Synchronized
+    fun initialize(context: Context) {
+        if (preferences != null) return
+        val store = context.applicationContext.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+        preferences = store
+        val candidates = listOfNotNull(store.getString(STATE_KEY, null), store.getString(BACKUP_KEY, null))
+        var restored = false
+        for (candidate in candidates) {
+            try {
+                restoreState(JSONObject(candidate)); restored = true; break
+            } catch (error: Exception) {
+                Log.w(TAG, "Không thể đọc bản lưu cục bộ; thử bản sao lưu: ${error.message}")
+            }
+        }
+        if (!restored && candidates.isNotEmpty()) Log.e(TAG, "Dữ liệu chính và bản sao lưu không hợp lệ; khởi tạo dữ liệu mẫu.")
+        persist()
+    }
+
+    @Synchronized
+    fun persist(): Boolean {
+        val store = preferences ?: return true
+        return try {
+            val root = JSONObject()
+                .put("schemaVersion", 1)
+                .put("users", JSONArray().apply {
+                    registeredAccounts.forEach { (user, password) ->
+                        val encoded = encodedPasswords[user.userId]
+                            ?: LocalPasswordHasher.encode(password).also { encodedPasswords[user.userId] = it }
+                        put(userToJson(user).put("password", encoded))
+                    }
+                })
+                .put("posts", JSONArray().apply { posts.forEach { put(postToJson(it)) } })
+                .put("requests", JSONArray().apply { requests.forEach { put(requestToJson(it)) } })
+                .put("categories", JSONArray().apply { categories.forEach { put(categoryToJson(it)) } })
+                .put("favorites", JSONObject().apply { favoritesByUser.forEach { (id, ids) -> put(id, JSONArray(ids.toList())) } })
+            val previous = store.getString(STATE_KEY, null)
+            val editor = store.edit().putString(STATE_KEY, root.toString())
+            if (!previous.isNullOrBlank() && previous != root.toString()) editor.putString(BACKUP_KEY, previous)
+            val saved = editor.commit()
+            if (!saved) Log.e(TAG, "Không thể ghi dữ liệu CampusShare vào bộ nhớ trong.")
+            saved
+        } catch (error: Exception) {
+            Log.e(TAG, "Lỗi khi lưu dữ liệu cục bộ.", error); false
+        }
+    }
+
+    private fun restoreState(root: JSONObject) {
+        root.optJSONArray("users")?.takeIf { it.length() > 0 }?.let { array ->
+            val restored = mutableListOf<Pair<User, String>>()
+            encodedPasswords.clear()
+            for (index in 0 until array.length()) {
+                val item = array.getJSONObject(index); val user = userFromJson(item)
+                val password = item.optString("password", "")
+                if (LocalPasswordHasher.isEncoded(password)) encodedPasswords[user.userId] = password
+                restored += user to password
+            }
+            registeredAccounts.clear(); registeredAccounts.addAll(restored)
+        }
+        root.optJSONArray("posts")?.let { a -> val x=(0 until a.length()).map { postFromJson(a.getJSONObject(it)) }; posts.clear(); posts.addAll(x) }
+        root.optJSONArray("requests")?.let { a -> val x=(0 until a.length()).map { requestFromJson(a.getJSONObject(it)) }; requests.clear(); requests.addAll(x) }
+        root.optJSONArray("categories")?.let { a -> val x=(0 until a.length()).map { categoryFromJson(a.getJSONObject(it)) }; categories.clear(); categories.addAll(x) }
+        root.optJSONObject("favorites")?.let { saved ->
+            favoritesByUser.clear()
+            val keys=saved.keys()
+            while(keys.hasNext()) { val id=keys.next(); val a=saved.optJSONArray(id) ?: JSONArray()
+                favoritesByUser[id]=(0 until a.length()).mapNotNull { a.optString(it).takeIf { v -> v.isNotBlank() } }.toMutableSet()
+            }
+        }
+    }
+
+    private fun userToJson(u: User)=JSONObject().apply {
+        put("userId",u.userId);put("fullName",u.fullName);put("studentId",u.studentId);put("className",u.className)
+        put("email",u.email);put("phone",u.phone);put("zaloPhone",u.zaloPhone);put("greenPoints",u.greenPoints)
+        put("role",u.role);put("isLocked",u.isLocked);put("avatarUrl",u.avatarUrl)
+    }
+    private fun userFromJson(j:JSONObject)=User(
+        userId=j.optString("userId",""),fullName=j.optString("fullName",""),studentId=j.optString("studentId",""),
+        className=j.optString("className",""),email=j.optString("email",""),phone=j.optString("phone",""),
+        zaloPhone=j.optString("zaloPhone",""),greenPoints=j.optInt("greenPoints",100),role=j.optString("role","STUDENT"),
+        isLocked=j.optBoolean("isLocked",false),avatarUrl=j.optString("avatarUrl","")
+    )
+    private fun postToJson(p:Post)=JSONObject().apply {
+        put("postId",p.postId);put("ownerId",p.ownerId);put("ownerName",p.ownerName);put("ownerClass",p.ownerClass);put("ownerPhone",p.ownerPhone)
+        put("categoryId",p.categoryId);put("categoryName",p.categoryName);put("title",p.title);put("description",p.description)
+        put("conditionPercent",p.conditionPercent);put("pickupLocation",p.pickupLocation);put("imageUrl",p.imageUrl)
+        put("postType",p.postType);put("postStatus",p.postStatus);put("exchangeNote",p.exchangeNote);put("requestCount",p.requestCount)
+        put("createdAt",p.createdAt);put("imageUrls",JSONArray(p.imageUrls));put("hiddenBy",p.hiddenBy ?: JSONObject.NULL)
+        put("hiddenFromStatus",p.hiddenFromStatus ?: JSONObject.NULL)
+    }
+    private fun postFromJson(j:JSONObject)=Post(
+        postId=j.optString("postId",""),ownerId=j.optString("ownerId",""),ownerName=j.optString("ownerName",""),
+        ownerClass=j.optString("ownerClass",""),ownerPhone=j.optString("ownerPhone",""),categoryId=j.optString("categoryId",""),
+        categoryName=j.optString("categoryName",""),title=j.optString("title",""),description=j.optString("description",""),
+        conditionPercent=j.optInt("conditionPercent",90),pickupLocation=j.optString("pickupLocation",""),imageUrl=j.optString("imageUrl",""),
+        postType=j.optString("postType",PostType.GIVE_AWAY),postStatus=j.optString("postStatus",PostStatus.AVAILABLE),
+        exchangeNote=j.optString("exchangeNote",""),requestCount=j.optInt("requestCount",0),createdAt=j.optLong("createdAt",System.currentTimeMillis()),
+        imageUrls=j.optJSONArray("imageUrls")?.let { a -> (0 until a.length()).mapNotNull { a.optString(it).takeIf { v -> v.isNotBlank() } } }.orEmpty(),
+        hiddenBy=j.optString("hiddenBy").takeUnless { it.isBlank() || it=="null" },
+        hiddenFromStatus=j.optString("hiddenFromStatus").takeUnless { it.isBlank() || it=="null" }
+    )
+    private fun requestToJson(r:ExchangeRequest)=JSONObject().apply {
+        put("requestId",r.requestId);put("postId",r.postId);put("postTitle",r.postTitle);put("postImageUrl",r.postImageUrl)
+        put("pickupLocation",r.pickupLocation);put("ownerId",r.ownerId);put("ownerName",r.ownerName);put("ownerPhone",r.ownerPhone)
+        put("requesterId",r.requesterId);put("requesterName",r.requesterName);put("requesterStudentId",r.requesterStudentId)
+        put("requesterClass",r.requesterClass);put("requesterPhone",r.requesterPhone);put("message",r.message)
+        put("requestStatus",r.requestStatus);put("createdAt",r.createdAt);put("rejectReason",r.rejectReason)
+    }
+    private fun requestFromJson(j:JSONObject)=ExchangeRequest(
+        requestId=j.optString("requestId",""),postId=j.optString("postId",""),postTitle=j.optString("postTitle",""),
+        postImageUrl=j.optString("postImageUrl",""),pickupLocation=j.optString("pickupLocation",""),ownerId=j.optString("ownerId",""),
+        ownerName=j.optString("ownerName",""),ownerPhone=j.optString("ownerPhone",""),requesterId=j.optString("requesterId",""),
+        requesterName=j.optString("requesterName",""),requesterStudentId=j.optString("requesterStudentId",""),
+        requesterClass=j.optString("requesterClass",""),requesterPhone=j.optString("requesterPhone",""),message=j.optString("message",""),
+        requestStatus=j.optString("requestStatus",RequestStatus.PENDING),createdAt=j.optLong("createdAt",System.currentTimeMillis()),
+        rejectReason=j.optString("rejectReason","")
+    )
+    private fun categoryToJson(c:CategoryItem)=JSONObject().apply { put("id",c.id);put("name",c.name);put("description",c.description);put("isActive",c.isActive) }
+    private fun categoryFromJson(j:JSONObject)=CategoryItem(j.optString("id",""),j.optString("name",""),j.optString("description",""),j.optBoolean("isActive",true))
 data class CategoryItem(
     val id: String,
     val name: String,
@@ -298,16 +428,18 @@ object AppDataStore {
     )
 
     fun login(email: String, password: String): User? {
-        return registeredAccounts.firstOrNull {
-            it.first.email.equals(email.trim(), ignoreCase = true) && it.second == password
+        return registeredAccounts.firstOrNull { account ->
+            account.first.email.equals(email.trim(), ignoreCase = true) &&
+                LocalPasswordHasher.verify(encodedPasswords[account.first.userId] ?: account.second, password)
         }?.first
     }
 
     fun register(newUser: User, password: String): Boolean {
-        val exists = registeredAccounts.any { it.first.email.equals(newUser.email, ignoreCase = true) }
+        val exists = registeredAccounts.any { it.first.email.equals(newUser.email.trim(), ignoreCase = true) || it.first.studentId.equals(newUser.studentId.trim(), ignoreCase = true) }
         if (exists) return false
         registeredAccounts.add(Pair(newUser, password))
-        FirebaseSyncManager.syncUser(newUser)
+        encodedPasswords.remove(newUser.userId)
+        persist()
         return true
     }
 
@@ -316,7 +448,7 @@ object AppDataStore {
         if (index != -1) {
             val oldPass = registeredAccounts[index].second
             registeredAccounts[index] = Pair(updated, oldPass)
-            FirebaseSyncManager.syncUser(updated)
+            persist()
         }
     }
 
@@ -349,14 +481,14 @@ object AppDataStore {
         if (posts.none { it.postId == postId }) return
         val userFavs = favoritesByUser.getOrPut(userId) { mutableSetOf() }
         userFavs.add(postId)
-        FirebaseSyncManager.syncFavorites(userId, userFavs)
+        persist()
     }
 
     fun removeFavorite(userId: String, postId: String) {
         if (userId.isBlank()) return
         val userFavs = favoritesByUser[userId] ?: return
         userFavs.remove(postId)
-        FirebaseSyncManager.syncFavorites(userId, userFavs)
+        persist()
     }
 
     fun toggleFavorite(userId: String, postId: String): Boolean {
@@ -370,7 +502,7 @@ object AppDataStore {
             userFavs.add(postId)
             true
         }
-        FirebaseSyncManager.syncFavorites(userId, userFavs)
+        persist()
         return added
     }
 
@@ -414,8 +546,8 @@ object AppDataStore {
         requests.add(0, req)
         val updatedPost = post.copy(requestCount = post.requestCount + 1)
         posts[pIdx] = updatedPost
-        FirebaseSyncManager.syncRequest(req)
-        FirebaseSyncManager.syncPost(updatedPost)
+        persist()
+        persist()
         return req
     }
 
@@ -476,7 +608,7 @@ object AppDataStore {
         posts.add(0, savedPost)
         val updatedOwner = owner.copy(greenPoints = owner.greenPoints + rewardPoints)
         registeredAccounts[ownerIdx] = updatedOwner to pass
-        FirebaseSyncManager.syncCreatePostTransaction(savedPost, actingUserId, rewardPoints)
+        persist()
         return updatedOwner.greenPoints
     }
 
@@ -495,9 +627,9 @@ object AppDataStore {
             val nextCount = (posts[pIdx].requestCount - 1).coerceAtLeast(0)
             val updatedPost = posts[pIdx].copy(requestCount = nextCount)
             posts[pIdx] = updatedPost
-            FirebaseSyncManager.syncPost(updatedPost)
+            persist()
         }
-        FirebaseSyncManager.syncRequest(cancelled)
+        persist()
         return true
     }
 
@@ -518,7 +650,7 @@ object AppDataStore {
             rejectReason = reason
         )
         requests[idx] = rejected
-        FirebaseSyncManager.syncRequest(rejected)
+        persist()
         return true
     }
 
@@ -566,12 +698,7 @@ object AppDataStore {
             registeredAccounts[ownerIdx] = owner.copy(greenPoints = owner.greenPoints + 20) to pass
         }
 
-        FirebaseSyncManager.syncAcceptRequestTransaction(
-            post = updatedPost,
-            acceptedRequestId = requestId,
-            rejectedRequestIds = rejectedIds,
-            rewardPoints = 20
-        )
+        persist()
         return true
     }
 
@@ -603,7 +730,7 @@ object AppDataStore {
             hiddenFromStatus = old.postStatus
         )
         posts[idx] = updated
-        FirebaseSyncManager.syncPost(updated)
+        persist()
         return true
     }
 
@@ -627,7 +754,7 @@ object AppDataStore {
             hiddenFromStatus = null
         )
         posts[idx] = updated
-        FirebaseSyncManager.syncPost(updated)
+        persist()
         return true
     }
 
@@ -656,7 +783,7 @@ object AppDataStore {
             )
         }
         posts[idx] = updated
-        FirebaseSyncManager.syncPost(updated)
+        persist()
         return updated
     }
 
@@ -683,7 +810,7 @@ object AppDataStore {
         requests.removeAll { it.postId == postId }
         favoritesByUser.values.forEach { it.remove(postId) }
         if (removed) {
-            FirebaseSyncManager.syncDeletePost(postId)
+            persist()
         }
         return removed
     }
@@ -695,6 +822,7 @@ object AppDataStore {
             description = description.trim().ifBlank { "Danh mục đồ dùng sinh viên UTE" }
         )
         categories.add(item)
+        persist()
         return item
     }
 
@@ -710,6 +838,8 @@ object AppDataStore {
         if (idx != -1) {
             val user = registeredAccounts[idx].first
             registeredAccounts[idx] = user to newPassword
+            encodedPasswords.remove(userId)
+            persist()
             return true
         }
         return false
@@ -723,7 +853,7 @@ object AppDataStore {
         if (posts[idx].postStatus != PostStatus.PENDING) return false
         val updated = posts[idx].copy(postStatus = PostStatus.AVAILABLE)
         posts[idx] = updated
-        FirebaseSyncManager.syncPost(updated)
+        persist()
         return true
     }
 
@@ -736,49 +866,8 @@ object AppDataStore {
         if (user.role == "ADMIN") return null
         val updated = user.copy(isLocked = !user.isLocked)
         registeredAccounts[idx] = updated to pass
-        FirebaseSyncManager.syncUser(updated)
+        persist()
         return updated.isLocked
-    }
-
-    // ---- Đồng bộ dữ liệu từ Cloud Firestore (Realtime Listeners) ----
-
-    @Synchronized
-    internal fun replaceCategoriesFromRemote(remote: List<CategoryItem>) {
-        categories.clear()
-        categories.addAll(remote)
-    }
-
-    @Synchronized
-    internal fun mergeUsersFromRemote(remoteUsers: List<User>) {
-        remoteUsers.forEach { remote ->
-            val idx = registeredAccounts.indexOfFirst { it.first.userId == remote.userId }
-            if (idx != -1) {
-                val existingPass = registeredAccounts[idx].second
-                registeredAccounts[idx] = remote to existingPass
-            } else {
-                registeredAccounts.add(remote to "")
-            }
-        }
-    }
-
-    @Synchronized
-    internal fun replacePostsFromRemote(remote: List<Post>) {
-        posts.clear()
-        posts.addAll(remote)
-    }
-
-    @Synchronized
-    internal fun replaceRequestsFromRemote(remote: List<ExchangeRequest>) {
-        requests.clear()
-        requests.addAll(remote)
-    }
-
-    @Synchronized
-    internal fun replaceFavoritesFromRemote(remote: Map<String, MutableSet<String>>) {
-        favoritesByUser.clear()
-        remote.forEach { (uid, ids) ->
-            favoritesByUser[uid] = ids.toMutableSet()
-        }
     }
 
     init {

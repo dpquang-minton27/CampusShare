@@ -5,6 +5,7 @@ import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.ViewModel
 import com.example.baocaocuoiky.data.repository.UserRepository
 import com.example.baocaocuoiky.data.model.User
+import java.util.UUID
 
 sealed class RegisterResult {
     object Success : RegisterResult()
@@ -64,7 +65,7 @@ class RegisterViewModel(
         // Create user
         val prefix = if (studentId.length >= 2) studentId.take(2) else "24"
         val newUser = User(
-            userId = "u_${System.currentTimeMillis()}",
+            userId = "u_${UUID.randomUUID()}",
             fullName = fullName.trim(),
             studentId = studentId.trim(),
             className = "${prefix}KTPM01",

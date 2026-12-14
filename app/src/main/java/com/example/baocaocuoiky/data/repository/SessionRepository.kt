@@ -5,9 +5,8 @@ import android.net.Uri
 import com.example.baocaocuoiky.data.local.AppDataStore
 import com.example.baocaocuoiky.data.local.ProfileLocalStore
 import com.example.baocaocuoiky.data.local.SessionManager
+import com.example.baocaocuoiky.data.local.LocalMediaStore
 import com.example.baocaocuoiky.data.model.User
-import com.example.baocaocuoiky.data.remote.FirebaseAuthService
-import com.example.baocaocuoiky.data.remote.FirebaseStorageService
 
 sealed class SessionRestoreResult {
     data class Active(val user: User) : SessionRestoreResult()
@@ -65,14 +64,11 @@ class SessionRepository(context: Context) {
         SessionManager.saveUser(appContext, updated)
         ProfileLocalStore.saveProfile(appContext, updated)
         if (pendingAvatarUri != null) {
-            ProfileLocalStore.saveAvatar(appContext, updated.userId, pendingAvatarUri)
-            FirebaseStorageService.uploadAvatar(updated.userId, pendingAvatarUri) { downloadUrl ->
-                if (!downloadUrl.isNullOrBlank()) {
-                    val withRemoteAvatar = updated.copy(avatarUrl = downloadUrl)
-                    AppDataStore.updateUser(withRemoteAvatar)
-                    SessionManager.saveUser(appContext, withRemoteAvatar)
-                }
-            }
+            val localAvatar = LocalMediaStore.copyAvatar(appContext, updated.userId, pendingAvatarUri) ?: pendingAvatarUri
+            ProfileLocalStore.saveAvatar(appContext, updated.userId, localAvatar)
+            val withLocalAvatar = updated.copy(avatarUrl = localAvatar.toString())
+            AppDataStore.updateUser(withLocalAvatar)
+            SessionManager.saveUser(appContext, withLocalAvatar)
         }
     }
 
@@ -89,11 +85,11 @@ class SessionRepository(context: Context) {
     }
 
     fun saveAvatar(userId: String, uri: Uri) {
-        ProfileLocalStore.saveAvatar(appContext, userId, uri)
+        val localAvatar = LocalMediaStore.copyAvatar(appContext, userId, uri) ?: uri
+        ProfileLocalStore.saveAvatar(appContext, userId, localAvatar)
     }
 
     fun clearSession() {
-        FirebaseAuthService.signOut()
         SessionManager.clearSession(appContext)
     }
 
