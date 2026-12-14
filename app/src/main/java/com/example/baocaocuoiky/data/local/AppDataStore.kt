@@ -10,6 +10,14 @@ import java.util.UUID
 
 // Đặt ngay phía trên dòng: object AppDataStore {
 
+data class CategoryItem(
+    val id: String,
+    val name: String,
+    val description: String,
+    var isActive: Boolean = true
+)
+
+object AppDataStore {
     private const val TAG = "AppDataStore"
     private const val PREF_NAME = "campus_share_local_database"
     private const val STATE_KEY = "state_v1"
@@ -135,14 +143,6 @@ import java.util.UUID
     )
     private fun categoryToJson(c:CategoryItem)=JSONObject().apply { put("id",c.id);put("name",c.name);put("description",c.description);put("isActive",c.isActive) }
     private fun categoryFromJson(j:JSONObject)=CategoryItem(j.optString("id",""),j.optString("name",""),j.optString("description",""),j.optBoolean("isActive",true))
-data class CategoryItem(
-    val id: String,
-    val name: String,
-    val description: String,
-    var isActive: Boolean = true
-)
-
-object AppDataStore {
 
     val registeredAccounts = mutableListOf(
         Pair(
