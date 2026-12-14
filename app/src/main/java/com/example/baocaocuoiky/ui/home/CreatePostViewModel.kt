@@ -73,57 +73,61 @@ class CreatePostViewModel(application: Application) : AndroidViewModel(applicati
         val finalImages = imageUrls.take(3).ifEmpty {
             listOf("https://images.unsplash.com/photo-1516979187457-637abb4f9353?w=600")
         }
-        val coverImage = finalImages.first()
+        val targetPostId = editingPostId ?: "p_${UUID.randomUUID().toString().take(6)}"
 
-        if (editingPostId == null) {
-            val newPost = Post(
-                postId = "p_${UUID.randomUUID().toString().take(6)}",
-                ownerId = currentUser.userId,
-                ownerName = currentUser.fullName,
-                ownerClass = currentUser.className,
-                ownerPhone = currentUser.phone,
-                categoryId = normalizedCategory,
-                categoryName = categoryName,
-                title = title.trim(),
-                description = description.trim(),
-                conditionPercent = conditionValue,
-                pickupLocation = location.trim(),
-                imageUrl = coverImage,
-                imageUrls = finalImages,
-                postType = postType,
-                postStatus = PostStatus.AVAILABLE,
-                exchangeNote = exchangeNote.trim()
-            )
-            val newPoints = postRepository.createPostAndAwardPoints(newPost, currentUser.userId)
-            if (newPoints != null) {
-                sessionRepository.syncCurrentUserFromStore()
-                _createResult.value = CreatePostResult.Success(newPoints)
+        // Nếu Firebase Storage đang hoạt động, tải ảnh lên Cloud Storage trước để máy khác xem được
+        postRepository.uploadPostImages(targetPostId, finalImages) { uploadedImages ->
+            val coverImage = uploadedImages.firstOrNull() ?: finalImages.first()
+            if (editingPostId == null) {
+                val newPost = Post(
+                    postId = targetPostId,
+                    ownerId = currentUser.userId,
+                    ownerName = currentUser.fullName,
+                    ownerClass = currentUser.className,
+                    ownerPhone = currentUser.phone,
+                    categoryId = normalizedCategory,
+                    categoryName = categoryName,
+                    title = title.trim(),
+                    description = description.trim(),
+                    conditionPercent = conditionValue,
+                    pickupLocation = location.trim(),
+                    imageUrl = coverImage,
+                    imageUrls = uploadedImages,
+                    postType = postType,
+                    postStatus = PostStatus.AVAILABLE,
+                    exchangeNote = exchangeNote.trim()
+                )
+                val newPoints = postRepository.createPostAndAwardPoints(newPost, currentUser.userId)
+                if (newPoints != null) {
+                    sessionRepository.syncCurrentUserFromStore()
+                    _createResult.postValue(CreatePostResult.Success(newPoints))
+                } else {
+                    _createResult.postValue(CreatePostResult.Error("Không thể đăng tin. Vui lòng đăng nhập lại."))
+                }
             } else {
-                _createResult.value = CreatePostResult.Error("Không thể đăng tin. Vui lòng đăng nhập lại.")
-            }
-        } else {
-            val existing = postRepository.getPostById(editingPostId)
-            if (existing == null) {
-                _createResult.value = CreatePostResult.Error("Không tìm thấy bài đăng để cập nhật.")
-                return
-            }
-            val updated = existing.copy(
-                categoryId = normalizedCategory,
-                categoryName = categoryName,
-                title = title.trim(),
-                description = description.trim(),
-                conditionPercent = conditionValue,
-                pickupLocation = location.trim(),
-                imageUrl = coverImage,
-                imageUrls = finalImages,
-                postType = postType,
-                exchangeNote = exchangeNote.trim()
-            )
-            val saved = postRepository.updatePost(updated, actingUserId = currentUser.userId)
-            if (saved) {
-                _createResult.value = CreatePostResult.Success(currentUser.greenPoints)
-            } else {
-                _createResult.value = CreatePostResult.Error("Bạn không có quyền chỉnh sửa bài đăng này.")
+                val existing = postRepository.getPostById(editingPostId)
+                if (existing == null) {
+                    _createResult.postValue(CreatePostResult.Error("Không tìm thấy bài đăng để cập nhật."))
+                    return@uploadPostImages
+                }
+                val updated = existing.copy(
+                    categoryId = normalizedCategory,
+                    categoryName = categoryName,
+                    title = title.trim(),
+                    description = description.trim(),
+                    conditionPercent = conditionValue,
+                    pickupLocation = location.trim(),
+                    imageUrl = coverImage,
+                    imageUrls = uploadedImages,
+                    postType = postType,
+                    exchangeNote = exchangeNote.trim()
+                )
+                val saved = postRepository.updatePost(updated, actingUserId = currentUser.userId)
+                if (saved) {
+                    _createResult.postValue(CreatePostResult.Success(currentUser.greenPoints))
+                } else {
+                    _createResult.postValue(CreatePostResult.Error("Bạn không có quyền chỉnh sửa bài đăng này."))
+                }
             }
         }
     }

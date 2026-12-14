@@ -33,5 +33,8 @@ data class Post(
     val createdAt: Long = System.currentTimeMillis(),
     // Backward-compatible extension: older screens read imageUrl as the cover.
     // Additional local prototype images are kept here until a shared media backend exists.
-    val imageUrls: List<String> = emptyList()
+    val imageUrls: List<String> = emptyList(),
+    // Phân biệt bài do OWNER hay ADMIN ẩn và lưu trạng thái trước khi ẩn để khôi phục đúng quy trình duyệt.
+    val hiddenBy: String? = null,
+    val hiddenFromStatus: String? = null
 )

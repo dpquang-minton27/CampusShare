@@ -23,6 +23,7 @@ class MyPostAdapter(
     private val onOpenDetail: (Post) -> Unit,
     private val onViewRequests: (Post) -> Unit,
     private val onEditPost: (Post) -> Unit,
+    private val onToggleHidePost: (Post) -> Unit,
     private val onDeletePost: (Post) -> Unit
 ) : RecyclerView.Adapter<MyPostAdapter.Holder>() {
 
@@ -85,6 +86,20 @@ class MyPostAdapter(
                 tvCompletedRecipient.visibility = View.VISIBLE
                 btnFinishedBadge.visibility = View.VISIBLE
                 tvCompletedRecipient.text = "Đã trao cho bạn $winnerName"
+            } else if (post.postStatus == PostStatus.HIDDEN) {
+                tvStatusBadge.setBackgroundResource(R.drawable.bg_my_posts_gray_pill)
+                tvStatusBadge.backgroundTintList = null
+                tvStatusBadge.text = if (post.hiddenBy == "ADMIN") "ADMIN ĐÃ ẨN" else "ĐÃ ẨN"
+                tvStatusBadge.setTextColor(ContextCompat.getColor(ctx, R.color.status_red))
+
+                layoutRequestCountPill.visibility = View.GONE
+                layoutActiveButtons.visibility = View.VISIBLE
+                tvCompletedRecipient.visibility = View.GONE
+                btnFinishedBadge.visibility = View.GONE
+
+                btnViewRequests.text = "Xem yêu cầu ($reqCount)"
+                btnToggleHidePost.text = if (post.hiddenBy == "ADMIN") "Bị khóa" else "Hiện lại"
+                btnToggleHidePost.isEnabled = post.hiddenBy != "ADMIN"
             } else {
                 tvStatusBadge.setBackgroundResource(R.drawable.bg_my_posts_badge_pill)
                 tvStatusBadge.backgroundTintList = null
@@ -106,11 +121,14 @@ class MyPostAdapter(
                     "$reqCount yêu cầu trao đổi"
                 }
                 btnViewRequests.text = "Xem yêu cầu ($reqCount)"
+                btnToggleHidePost.text = "Ẩn tin"
+                btnToggleHidePost.isEnabled = true
             }
 
             root.setOnClickListener { onOpenDetail(post) }
             btnViewRequests.setOnClickListener { onViewRequests(post) }
             btnEditPost.setOnClickListener { onEditPost(post) }
+            btnToggleHidePost.setOnClickListener { onToggleHidePost(post) }
             btnDeletePost.setOnClickListener { onDeletePost(post) }
         }
     }

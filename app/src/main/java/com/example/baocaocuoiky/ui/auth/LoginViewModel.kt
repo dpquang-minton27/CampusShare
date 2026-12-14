@@ -55,19 +55,18 @@ class LoginViewModel(application: Application) : AndroidViewModel(application) {
 
         _isLoading.value = true
 
-        val user = userRepository.login(email.trim(), password)
-
-        _isLoading.value = false
-
-        if (user != null) {
-            if (user.isLocked) {
-                _loginResult.value = LoginResult.AccountLocked(user.fullName)
+        userRepository.loginWithFirebase(email.trim(), password) { user ->
+            _isLoading.postValue(false)
+            if (user != null) {
+                if (user.isLocked) {
+                    _loginResult.postValue(LoginResult.AccountLocked(user.fullName))
+                } else {
+                    val restored = sessionRepository.saveLoggedInUser(user)
+                    _loginResult.postValue(LoginResult.Success(restored))
+                }
             } else {
-                val restored = sessionRepository.saveLoggedInUser(user)
-                _loginResult.value = LoginResult.Success(restored)
+                _loginResult.postValue(LoginResult.Error("Email hoặc mật khẩu chưa đúng!"))
             }
-        } else {
-            _loginResult.value = LoginResult.Error("Email hoặc mật khẩu chưa đúng!")
         }
     }
 }

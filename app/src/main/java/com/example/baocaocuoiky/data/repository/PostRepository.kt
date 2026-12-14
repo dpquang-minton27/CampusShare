@@ -1,9 +1,16 @@
 package com.example.baocaocuoiky.data.repository
 
+import androidx.lifecycle.LiveData
 import com.example.baocaocuoiky.data.local.AppDataStore
 import com.example.baocaocuoiky.data.model.Post
+import com.example.baocaocuoiky.data.model.PostStatus
+import com.example.baocaocuoiky.data.remote.FirebaseStorageService
+import com.example.baocaocuoiky.data.remote.FirebaseSyncManager
 
 class PostRepository {
+
+    val syncVersion: LiveData<Long>
+        get() = FirebaseSyncManager.syncVersion
     
     fun getAllPosts(): List<Post> {
         return AppDataStore.posts.toList()
@@ -30,25 +37,42 @@ class PostRepository {
     }
 
     fun updatePost(post: Post, actingUserId: String): Boolean {
-        if (actingUserId.isBlank()) return false
+        if (actingUserId.isBlank() || AppDataStore.isUserLocked(actingUserId)) return false
         val index = AppDataStore.posts.indexOfFirst { it.postId == post.postId }
         if (index == -1) return false
         val oldPost = AppDataStore.posts[index]
         if (oldPost.ownerId != actingUserId) return false
+        if (oldPost.postStatus == PostStatus.TAKEN || oldPost.postStatus == PostStatus.EXCHANGED) {
+            return false
+        }
         val normalizedCategoryId = AppDataStore.normalizeCategoryId(post.categoryId) ?: oldPost.categoryId
         val categoryItem = AppDataStore.categories.firstOrNull { it.id == normalizedCategoryId }
-        AppDataStore.posts[index] = post.copy(
+        val cleanImages = post.imageUrls.filter { it.isNotBlank() }.take(3)
+        val coverImage = post.imageUrl.ifBlank { cleanImages.firstOrNull() ?: oldPost.imageUrl }
+        // Chỉ cho phép cập nhật các trường nội dung, bảo vệ ownerId, postStatus, requestCount, createdAt
+        val updated = oldPost.copy(
+            title = post.title.trim(),
+            description = post.description.trim(),
             categoryId = normalizedCategoryId,
-            categoryName = post.categoryName.ifBlank { categoryItem?.name ?: oldPost.categoryName }
+            categoryName = post.categoryName.ifBlank { categoryItem?.name ?: oldPost.categoryName },
+            conditionPercent = post.conditionPercent.coerceIn(0, 100),
+            pickupLocation = post.pickupLocation.trim(),
+            imageUrl = coverImage,
+            imageUrls = if (cleanImages.isNotEmpty()) cleanImages else listOfNotNull(coverImage.ifBlank { null }),
+            postType = post.postType,
+            exchangeNote = post.exchangeNote.trim()
         )
+        AppDataStore.posts[index] = updated
+        FirebaseSyncManager.syncPost(updated)
         return true
     }
 
+    fun uploadPostImages(postId: String, rawUris: List<String>, onComplete: (List<String>) -> Unit) {
+        FirebaseStorageService.uploadPostImages(postId, rawUris, onComplete)
+    }
+
     fun deletePost(postId: String, actingUserId: String): Boolean {
-        if (actingUserId.isBlank()) return false
-        val existing = getPostById(postId) ?: return false
-        if (existing.ownerId != actingUserId) return false
-        return AppDataStore.deletePostInternal(postId)
+        return AppDataStore.deletePostByOwner(postId, actingUserId)
     }
 
     fun hidePost(postId: String, actingUserId: String): Boolean {

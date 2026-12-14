@@ -20,7 +20,7 @@ class MyPostsActivity : AppCompatActivity() {
     private lateinit var binding: ActivityMyPostsBinding
     private val viewModel: MyPostsViewModel by viewModels()
     private lateinit var adapter: MyPostAdapter
-    private var selectedTab = 0 // 0: Đang hiển thị, 1: Chờ duyệt, 2: Đã hoàn tất
+    private var selectedTab = 0 // 0: Đang hiển thị, 1: Chờ duyệt, 2: Đã hoàn tất, 3: Đã ẩn
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -32,15 +32,20 @@ class MyPostsActivity : AppCompatActivity() {
             binding.tvTabActiveCount.text = state.activePosts.size.toString()
             binding.tvTabPendingCount.text = state.pendingPosts.size.toString()
             binding.tvTabCompletedCount.text = state.completedPosts.size.toString()
+            binding.tvTabHiddenCount.text = state.hiddenPosts.size.toString()
             
             val showing = when (selectedTab) {
                 0 -> state.activePosts
                 1 -> state.pendingPosts
-                else -> state.completedPosts
+                2 -> state.completedPosts
+                else -> state.hiddenPosts
             }
             
             adapter.updateData(showing)
             binding.tvEmptyMyPosts.visibility = if (showing.isEmpty()) View.VISIBLE else View.GONE
+        }
+        viewModel.syncVersion.observe(this) {
+            viewModel.loadMyPosts()
         }
 
         binding.btnBack.setOnClickListener { finish() }
@@ -68,6 +73,7 @@ class MyPostsActivity : AppCompatActivity() {
                     putExtra(EditPostActivity.EXTRA_POST_ID, post.postId)
                 })
             },
+            onToggleHidePost = { post -> handleToggleHidePost(post) },
             onDeletePost = { post -> confirmDeletePost(post) }
         )
 
@@ -77,6 +83,7 @@ class MyPostsActivity : AppCompatActivity() {
         binding.tabActive.setOnClickListener { switchTab(0) }
         binding.tabPending.setOnClickListener { switchTab(1) }
         binding.tabCompleted.setOnClickListener { switchTab(2) }
+        binding.tabHidden.setOnClickListener { switchTab(3) }
         
         // Initial load
         viewModel.loadMyPosts()
@@ -97,6 +104,7 @@ class MyPostsActivity : AppCompatActivity() {
         styleTab(binding.tabActive, binding.tvTabActiveLabel, binding.tvTabActiveCount, selectedTab == 0)
         styleTab(binding.tabPending, binding.tvTabPendingLabel, binding.tvTabPendingCount, selectedTab == 1)
         styleTab(binding.tabCompleted, binding.tvTabCompletedLabel, binding.tvTabCompletedCount, selectedTab == 2)
+        styleTab(binding.tabHidden, binding.tvTabHiddenLabel, binding.tvTabHiddenCount, selectedTab == 3)
     }
 
     private fun styleTab(container: View, label: TextView, badge: TextView, active: Boolean) {
@@ -113,6 +121,22 @@ class MyPostsActivity : AppCompatActivity() {
             label.setTextColor(blue)
             badge.setBackgroundResource(R.drawable.bg_circle_light_blue)
             badge.setTextColor(blue)
+        }
+    }
+
+    private fun handleToggleHidePost(post: Post) {
+        if (post.postStatus == com.example.baocaocuoiky.data.model.PostStatus.HIDDEN) {
+            if (viewModel.restorePost(post.postId)) {
+                Toast.makeText(this, "Đã hiển thị lại bài đăng!", Toast.LENGTH_SHORT).show()
+            } else {
+                Toast.makeText(this, "Bài đăng bị Quản trị viên ẩn, không thể tự mở lại.", Toast.LENGTH_SHORT).show()
+            }
+        } else {
+            if (viewModel.hidePost(post.postId)) {
+                Toast.makeText(this, "Đã ẩn bài đăng khỏi trang chủ.", Toast.LENGTH_SHORT).show()
+            } else {
+                Toast.makeText(this, "Không thể ẩn bài đăng ở trạng thái này.", Toast.LENGTH_SHORT).show()
+            }
         }
     }
 

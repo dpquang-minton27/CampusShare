@@ -6,6 +6,8 @@ import com.example.baocaocuoiky.data.local.AppDataStore
 import com.example.baocaocuoiky.data.local.ProfileLocalStore
 import com.example.baocaocuoiky.data.local.SessionManager
 import com.example.baocaocuoiky.data.model.User
+import com.example.baocaocuoiky.data.remote.FirebaseAuthService
+import com.example.baocaocuoiky.data.remote.FirebaseStorageService
 
 sealed class SessionRestoreResult {
     data class Active(val user: User) : SessionRestoreResult()
@@ -64,6 +66,13 @@ class SessionRepository(context: Context) {
         ProfileLocalStore.saveProfile(appContext, updated)
         if (pendingAvatarUri != null) {
             ProfileLocalStore.saveAvatar(appContext, updated.userId, pendingAvatarUri)
+            FirebaseStorageService.uploadAvatar(updated.userId, pendingAvatarUri) { downloadUrl ->
+                if (!downloadUrl.isNullOrBlank()) {
+                    val withRemoteAvatar = updated.copy(avatarUrl = downloadUrl)
+                    AppDataStore.updateUser(withRemoteAvatar)
+                    SessionManager.saveUser(appContext, withRemoteAvatar)
+                }
+            }
         }
     }
 
@@ -84,6 +93,7 @@ class SessionRepository(context: Context) {
     }
 
     fun clearSession() {
+        FirebaseAuthService.signOut()
         SessionManager.clearSession(appContext)
     }
 

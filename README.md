@@ -16,10 +16,11 @@
 - **Kiến trúc:** **MVVM (Model – View – ViewModel) + Repository Pattern** với luồng dữ liệu một chiều:
   `UI (Activity / Fragment / Adapter) → ViewModel (LiveData) → Repository → Local Data Source`
 - **Giao diện:** Material Design 3, XML Layout, **View Binding 100%** (không sử dụng `findViewById`), Glide 4.16.0.
-- **Lưu trữ dữ liệu:** Phiên bản học phần sử dụng tầng lưu trữ cục bộ (`AppDataStore` kèm dữ liệu mẫu seed sẵn + `SessionManager` & `ProfileLocalStore` qua `SharedPreferences`), **không yêu cầu cài đặt máy chủ hay import tệp `.sql` riêng**.
+- **Lưu trữ dữ liệu & Đồng bộ nhiều thiết bị (Phương án B):** Tích hợp **Firebase Authentication + Cloud Firestore (bật Offline Persistence + Realtime Sync) + Firebase Storage** (`data/remote/`), đồng thời giữ fallback cục bộ (`AppDataStore` + `SharedPreferences`) để ứng dụng vẫn build và chạy mượt ngay cả khi chưa gắn `app/google-services.json`. Kèm bộ Security Rules (`docs/firebase/firestore.rules`, `docs/firebase/storage.rules`, `docs/firebase/FIREBASE_SETUP.md`) và lược đồ SQL tham chiếu (`docs/database/schema.sql`, `docs/database/seed.sql`).
 - **Gói mã nguồn chính (`com.example.baocaocuoiky`):**
-  - `data/model`: `User`, `Post` (`PostType`, `PostStatus`), `ExchangeRequest` (`RequestStatus`)
+  - `data/model`: `User`, `Post` (`PostType`, `PostStatus`), `ExchangeRequest` (`RequestStatus`, `ContactInfo`)
   - `data/local`: `AppDataStore`, `SessionManager`, `ProfileLocalStore`
+  - `data/remote`: `FirebaseSyncManager`, `FirebaseAuthService`, `FirebaseStorageService`
   - `data/repository`: `SessionRepository`, `UserRepository`, `PostRepository`, `RequestRepository`
   - `ui/auth`: `LoginActivity`, `RegisterActivity`, `ForgotPasswordActivity` (+ ViewModels)
   - `ui/home`: `HomeFragment`, `SearchFragment`, `CreatePostActivity`, `EditPostActivity`, `MyPostsActivity` (+ ViewModels & Adapters)
@@ -37,14 +38,14 @@
 - **Android SDK Platform 37** và máy ảo Emulator API 26 trở lên (khuyến nghị API 35/36) hoặc điện thoại Android thật.
 
 ### Các bước chạy trên Android Studio
-1. Giải nén thư mục mã nguồn (hoặc `git clone https://github.com/dpquang-minton27/CampusShare.git`).
+1. Giải nén thư mục mã nguồn (hoặc `git clone -b merge-baocaocuoiky https://github.com/dpquang-minton27/CampusShare.git`).
 2. Mở Android Studio → chọn **File → Open** → chọn thư mục dự án chứa tệp `settings.gradle.kts`.
-3. Chờ **Gradle Sync** hoàn tất.
-4. Chọn máy ảo Emulator (hoặc thiết bị Android qua USB Debugging) và nhấn **Run ▶**.
+3. *(Tùy chọn để bật đồng bộ Firebase nhiều thiết bị)* Chép tệp `google-services.json` từ Firebase Console vào `app/google-services.json` theo hướng dẫn tại `docs/firebase/FIREBASE_SETUP.md`.
+4. Chờ **Gradle Sync** hoàn tất, chọn máy ảo Emulator (hoặc thiết bị Android qua USB Debugging) và nhấn **Run ▶**.
 
 ### Các lệnh Gradle (Windows PowerShell)
 ```powershell
-# Biên dịch APK Debug và chạy toàn bộ 16 ca kiểm thử đơn vị JUnit 4
+# Biên dịch APK Debug và chạy toàn bộ 21 ca kiểm thử đơn vị nghiệp vụ JUnit 4
 .\gradlew.bat :app:assembleDebug :app:testDebugUnitTest
 
 # Đóng gói tệp Android App Bundle (.aab) bản Debug
@@ -68,9 +69,10 @@
 ---
 
 ## 4. Kiểm thử tự động (Unit Test)
-Bộ kiểm thử trong `app/src/test/java/com/example/baocaocuoiky/CampusShareMvvmUnitTest.kt` gồm **16 ca JUnit 4** bao phủ:
+Bộ kiểm thử trong `app/src/test/java/com/example/baocaocuoiky/CampusShareMvvmUnitTest.kt` gồm **21 ca JUnit 4** (tổng 22 ca nếu tính cả `ExampleUnitTest`) bao phủ:
 - Bộ lọc tìm kiếm 5 tiêu chí (từ khóa không dấu, danh mục, loại tin, độ mới `>= %`, trạng thái không rò rỉ `PENDING`/`HIDDEN`).
-- Lưu đủ trường khi sửa bài, chuẩn hóa danh mục `personal → study`, kiểm tra quyền sở hữu.
-- Tách biệt danh sách Yêu thích theo `userId`.
-- Phê duyệt yêu cầu trả về `Boolean`, cộng `+20 Điểm Sống Xanh` đúng 1 lần, chặn duyệt trùng và chặn `actingUserId` rỗng.
-- Khôi phục phiên chặt chẽ (`SessionRepository.resolveSession`) và tạo bài + cộng `+10` điểm nguyên tử (`createPostAndAwardPoints`).
+- Lưu đủ trường khi sửa bài, bảo vệ trường bất biến (`ownerId`, `postStatus`, `requestCount`, `createdAt`), chặn xóa bài đã hoàn tất (`TAKEN`/`EXCHANGED`).
+- Ẩn/hiện bài đăng: giữ nguyên trạng thái `PENDING` khi khôi phục, chặn chủ bài tự mở lại bài bị Admin ẩn (`hiddenBy == "ADMIN"`).
+- Tách biệt danh sách Yêu thích theo `userId` và kiểm tra bài tồn tại trước khi lưu yêu thích.
+- Phê duyệt yêu cầu trả về `Boolean`, cộng `+20 Điểm Sống Xanh` đúng 1 lần, giới hạn lời nhắn `1..200` ký tự, phân quyền xem liên hệ chỉ cho 2 bên giao dịch `ACCEPTED`.
+- Khôi phục phiên chặt chẽ (`SessionRepository.resolveSession`), tạo bài + cộng `+10` điểm nguyên tử chống trùng `postId`, và chặn sinh viên thường gọi thao tác Admin.

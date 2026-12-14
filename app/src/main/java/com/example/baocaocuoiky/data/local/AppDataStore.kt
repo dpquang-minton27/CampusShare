@@ -1,6 +1,7 @@
 package com.example.baocaocuoiky.data.local
 
 import com.example.baocaocuoiky.data.model.*
+import com.example.baocaocuoiky.data.remote.FirebaseSyncManager
 import java.util.UUID
 
 // Đặt ngay phía trên dòng: object AppDataStore {
@@ -306,6 +307,7 @@ object AppDataStore {
         val exists = registeredAccounts.any { it.first.email.equals(newUser.email, ignoreCase = true) }
         if (exists) return false
         registeredAccounts.add(Pair(newUser, password))
+        FirebaseSyncManager.syncUser(newUser)
         return true
     }
 
@@ -314,7 +316,14 @@ object AppDataStore {
         if (index != -1) {
             val oldPass = registeredAccounts[index].second
             registeredAccounts[index] = Pair(updated, oldPass)
+            FirebaseSyncManager.syncUser(updated)
         }
+    }
+
+    fun isUserLocked(userId: String): Boolean {
+        if (userId.isBlank()) return true
+        val user = registeredAccounts.firstOrNull { it.first.userId == userId }?.first ?: return true
+        return user.isLocked
     }
 
     fun normalizeCategoryId(categoryId: String?): String? {
@@ -336,25 +345,33 @@ object AppDataStore {
     }
 
     fun addFavorite(userId: String, postId: String) {
-        if (userId.isBlank()) return
-        favoritesByUser.getOrPut(userId) { mutableSetOf() }.add(postId)
+        if (userId.isBlank() || postId.isBlank()) return
+        if (posts.none { it.postId == postId }) return
+        val userFavs = favoritesByUser.getOrPut(userId) { mutableSetOf() }
+        userFavs.add(postId)
+        FirebaseSyncManager.syncFavorites(userId, userFavs)
     }
 
     fun removeFavorite(userId: String, postId: String) {
         if (userId.isBlank()) return
-        favoritesByUser[userId]?.remove(postId)
+        val userFavs = favoritesByUser[userId] ?: return
+        userFavs.remove(postId)
+        FirebaseSyncManager.syncFavorites(userId, userFavs)
     }
 
     fun toggleFavorite(userId: String, postId: String): Boolean {
-        if (userId.isBlank()) return false
+        if (userId.isBlank() || postId.isBlank()) return false
         val userFavs = favoritesByUser.getOrPut(userId) { mutableSetOf() }
-        return if (userFavs.contains(postId)) {
+        val added = if (userFavs.contains(postId)) {
             userFavs.remove(postId)
             false
         } else {
+            if (posts.none { it.postId == postId }) return false
             userFavs.add(postId)
             true
         }
+        FirebaseSyncManager.syncFavorites(userId, userFavs)
+        return added
     }
 
     @Synchronized
@@ -365,7 +382,8 @@ object AppDataStore {
     /** Đọc lại bài đăng & người dùng mới nhất từ store để tránh dùng đối tượng Post cũ từ UI */
     @Synchronized
     fun sendRequestById(postId: String, actingUserId: String, message: String): ExchangeRequest? {
-        if (postId.isBlank() || actingUserId.isBlank() || message.isBlank()) return null
+        val cleanMessage = message.trim()
+        if (postId.isBlank() || actingUserId.isBlank() || cleanMessage.length !in 1..200) return null
         val pIdx = posts.indexOfFirst { it.postId == postId }
         if (pIdx == -1) return null
         val post = posts[pIdx]
@@ -390,11 +408,14 @@ object AppDataStore {
             requesterStudentId = requester.studentId,
             requesterClass = requester.className,
             requesterPhone = requester.phone,
-            message = message.trim(),
+            message = cleanMessage,
             requestStatus = RequestStatus.PENDING
         )
         requests.add(0, req)
-        posts[pIdx] = post.copy(requestCount = post.requestCount + 1)
+        val updatedPost = post.copy(requestCount = post.requestCount + 1)
+        posts[pIdx] = updatedPost
+        FirebaseSyncManager.syncRequest(req)
+        FirebaseSyncManager.syncPost(updatedPost)
         return req
     }
 
@@ -430,12 +451,15 @@ object AppDataStore {
         )
     }
 
+    @Synchronized
     fun createPostAndAwardPoints(
         post: Post,
         actingUserId: String,
         rewardPoints: Int = 10
     ): Int? {
-        if (actingUserId.isBlank() || post.ownerId != actingUserId) return null
+        if (actingUserId.isBlank() || post.postId.isBlank() || post.ownerId != actingUserId) return null
+        // Chống cộng điểm trùng nếu postId đã tồn tại
+        if (posts.any { it.postId == post.postId }) return null
         val ownerIdx = registeredAccounts.indexOfFirst { it.first.userId == actingUserId }
         if (ownerIdx == -1) return null
         val (owner, pass) = registeredAccounts[ownerIdx]
@@ -445,32 +469,35 @@ object AppDataStore {
         val categoryName = post.categoryName.ifBlank {
             categories.firstOrNull { it.id == normalizedCategory }?.name ?: ""
         }
-        posts.add(
-            0,
-            post.copy(
-                categoryId = normalizedCategory,
-                categoryName = categoryName
-            )
+        val savedPost = post.copy(
+            categoryId = normalizedCategory,
+            categoryName = categoryName
         )
+        posts.add(0, savedPost)
         val updatedOwner = owner.copy(greenPoints = owner.greenPoints + rewardPoints)
         registeredAccounts[ownerIdx] = updatedOwner to pass
+        FirebaseSyncManager.syncCreatePostTransaction(savedPost, actingUserId, rewardPoints)
         return updatedOwner.greenPoints
     }
 
     @Synchronized
     fun cancelRequest(requestId: String, actingUserId: String): Boolean {
-        if (actingUserId.isBlank()) return false
+        if (actingUserId.isBlank() || isUserLocked(actingUserId)) return false
         val idx = requests.indexOfFirst { it.requestId == requestId }
         if (idx == -1) return false
         val req = requests[idx]
         if (req.requesterId != actingUserId) return false
         if (req.requestStatus != RequestStatus.PENDING) return false
-        requests[idx] = req.copy(requestStatus = RequestStatus.CANCELLED)
+        val cancelled = req.copy(requestStatus = RequestStatus.CANCELLED)
+        requests[idx] = cancelled
         val pIdx = posts.indexOfFirst { it.postId == req.postId }
         if (pIdx != -1) {
             val nextCount = (posts[pIdx].requestCount - 1).coerceAtLeast(0)
-            posts[pIdx] = posts[pIdx].copy(requestCount = nextCount)
+            val updatedPost = posts[pIdx].copy(requestCount = nextCount)
+            posts[pIdx] = updatedPost
+            FirebaseSyncManager.syncPost(updatedPost)
         }
+        FirebaseSyncManager.syncRequest(cancelled)
         return true
     }
 
@@ -480,23 +507,25 @@ object AppDataStore {
         reason: String = "Chủ bài đăng đã từ chối",
         actingUserId: String
     ): Boolean {
-        if (actingUserId.isBlank()) return false
+        if (actingUserId.isBlank() || isUserLocked(actingUserId)) return false
         val idx = requests.indexOfFirst { it.requestId == requestId }
         if (idx == -1) return false
         val req = requests[idx]
         if (req.ownerId != actingUserId) return false
         if (req.requestStatus != RequestStatus.PENDING) return false
-        requests[idx] = req.copy(
+        val rejected = req.copy(
             requestStatus = RequestStatus.REJECTED,
             rejectReason = reason
         )
+        requests[idx] = rejected
+        FirebaseSyncManager.syncRequest(rejected)
         return true
     }
 
     /** Chấp nhận 1 người nhận duy nhất: khóa bài đăng, từ chối các yêu cầu còn lại và cộng +20 Điểm Sống Xanh cho chủ bài */
     @Synchronized
     fun acceptRequest(postId: String, requestId: String, actingUserId: String): Boolean {
-        if (actingUserId.isBlank()) return false
+        if (actingUserId.isBlank() || isUserLocked(actingUserId)) return false
         val winner = requests.firstOrNull { it.requestId == requestId && it.postId == postId } ?: return false
         val postIdx = posts.indexOfFirst { it.postId == postId }
         if (postIdx == -1) return false
@@ -512,8 +541,10 @@ object AppDataStore {
         } else {
             PostStatus.EXCHANGED
         }
-        posts[postIdx] = post.copy(postStatus = nextPostStatus)
+        val updatedPost = post.copy(postStatus = nextPostStatus)
+        posts[postIdx] = updatedPost
 
+        val rejectedIds = mutableListOf<String>()
         for (i in requests.indices) {
             val item = requests[i]
             if (item.postId == postId) {
@@ -524,6 +555,7 @@ object AppDataStore {
                         requestStatus = RequestStatus.REJECTED,
                         rejectReason = "Chủ bài đăng đã chọn trao cho sinh viên khác"
                     )
+                    rejectedIds.add(item.requestId)
                 }
             }
         }
@@ -534,6 +566,12 @@ object AppDataStore {
             registeredAccounts[ownerIdx] = owner.copy(greenPoints = owner.greenPoints + 20) to pass
         }
 
+        FirebaseSyncManager.syncAcceptRequestTransaction(
+            post = updatedPost,
+            acceptedRequestId = requestId,
+            rejectedRequestIds = rejectedIds,
+            rewardPoints = 20
+        )
         return true
     }
 
@@ -553,25 +591,43 @@ object AppDataStore {
 
     @Synchronized
     fun hidePostByOwner(postId: String, actingUserId: String): Boolean {
-        if (actingUserId.isBlank()) return false
+        if (actingUserId.isBlank() || isUserLocked(actingUserId)) return false
         val idx = posts.indexOfFirst { it.postId == postId }
         if (idx == -1) return false
         val old = posts[idx]
         if (old.ownerId != actingUserId) return false
         if (old.postStatus != PostStatus.AVAILABLE && old.postStatus != PostStatus.PENDING) return false
-        posts[idx] = old.copy(postStatus = PostStatus.HIDDEN)
+        val updated = old.copy(
+            postStatus = PostStatus.HIDDEN,
+            hiddenBy = "OWNER",
+            hiddenFromStatus = old.postStatus
+        )
+        posts[idx] = updated
+        FirebaseSyncManager.syncPost(updated)
         return true
     }
 
     @Synchronized
     fun restorePostByOwner(postId: String, actingUserId: String): Boolean {
-        if (actingUserId.isBlank()) return false
+        if (actingUserId.isBlank() || isUserLocked(actingUserId)) return false
         val idx = posts.indexOfFirst { it.postId == postId }
         if (idx == -1) return false
         val old = posts[idx]
         if (old.ownerId != actingUserId) return false
         if (old.postStatus != PostStatus.HIDDEN) return false
-        posts[idx] = old.copy(postStatus = PostStatus.AVAILABLE)
+        // Chủ bài không được tự mở lại bài bị Admin ẩn vì vi phạm
+        if (old.hiddenBy == "ADMIN") return false
+        val restoredStatus = when (old.hiddenFromStatus) {
+            PostStatus.PENDING -> PostStatus.PENDING
+            else -> PostStatus.AVAILABLE
+        }
+        val updated = old.copy(
+            postStatus = restoredStatus,
+            hiddenBy = null,
+            hiddenFromStatus = null
+        )
+        posts[idx] = updated
+        FirebaseSyncManager.syncPost(updated)
         return true
     }
 
@@ -582,14 +638,38 @@ object AppDataStore {
         if (idx == -1) return null
         val old = posts[idx]
         if (old.postStatus == PostStatus.TAKEN || old.postStatus == PostStatus.EXCHANGED) return null
-        val nextStatus = if (old.postStatus == PostStatus.HIDDEN) {
-            PostStatus.AVAILABLE
+        val updated = if (old.postStatus == PostStatus.HIDDEN) {
+            val restoredStatus = when (old.hiddenFromStatus) {
+                PostStatus.PENDING -> PostStatus.PENDING
+                else -> PostStatus.AVAILABLE
+            }
+            old.copy(
+                postStatus = restoredStatus,
+                hiddenBy = null,
+                hiddenFromStatus = null
+            )
         } else {
-            PostStatus.HIDDEN
+            old.copy(
+                postStatus = PostStatus.HIDDEN,
+                hiddenBy = "ADMIN",
+                hiddenFromStatus = old.postStatus
+            )
         }
-        val updated = old.copy(postStatus = nextStatus)
         posts[idx] = updated
+        FirebaseSyncManager.syncPost(updated)
         return updated
+    }
+
+    @Synchronized
+    fun deletePostByOwner(postId: String, actingUserId: String): Boolean {
+        if (actingUserId.isBlank() || isUserLocked(actingUserId)) return false
+        val existing = posts.firstOrNull { it.postId == postId } ?: return false
+        if (existing.ownerId != actingUserId) return false
+        // Bảo toàn lịch sử giao dịch cho bài đã hoàn tất
+        if (existing.postStatus == PostStatus.TAKEN || existing.postStatus == PostStatus.EXCHANGED) {
+            return false
+        }
+        return deletePostInternal(postId)
     }
 
     @Synchronized
@@ -602,6 +682,9 @@ object AppDataStore {
         val removed = posts.removeAll { it.postId == postId }
         requests.removeAll { it.postId == postId }
         favoritesByUser.values.forEach { it.remove(postId) }
+        if (removed) {
+            FirebaseSyncManager.syncDeletePost(postId)
+        }
         return removed
     }
 
@@ -638,7 +721,9 @@ object AppDataStore {
         val idx = posts.indexOfFirst { it.postId == postId }
         if (idx == -1) return false
         if (posts[idx].postStatus != PostStatus.PENDING) return false
-        posts[idx] = posts[idx].copy(postStatus = PostStatus.AVAILABLE)
+        val updated = posts[idx].copy(postStatus = PostStatus.AVAILABLE)
+        posts[idx] = updated
+        FirebaseSyncManager.syncPost(updated)
         return true
     }
 
@@ -651,7 +736,49 @@ object AppDataStore {
         if (user.role == "ADMIN") return null
         val updated = user.copy(isLocked = !user.isLocked)
         registeredAccounts[idx] = updated to pass
+        FirebaseSyncManager.syncUser(updated)
         return updated.isLocked
+    }
+
+    // ---- Đồng bộ dữ liệu từ Cloud Firestore (Realtime Listeners) ----
+
+    @Synchronized
+    internal fun replaceCategoriesFromRemote(remote: List<CategoryItem>) {
+        categories.clear()
+        categories.addAll(remote)
+    }
+
+    @Synchronized
+    internal fun mergeUsersFromRemote(remoteUsers: List<User>) {
+        remoteUsers.forEach { remote ->
+            val idx = registeredAccounts.indexOfFirst { it.first.userId == remote.userId }
+            if (idx != -1) {
+                val existingPass = registeredAccounts[idx].second
+                registeredAccounts[idx] = remote to existingPass
+            } else {
+                registeredAccounts.add(remote to "")
+            }
+        }
+    }
+
+    @Synchronized
+    internal fun replacePostsFromRemote(remote: List<Post>) {
+        posts.clear()
+        posts.addAll(remote)
+    }
+
+    @Synchronized
+    internal fun replaceRequestsFromRemote(remote: List<ExchangeRequest>) {
+        requests.clear()
+        requests.addAll(remote)
+    }
+
+    @Synchronized
+    internal fun replaceFavoritesFromRemote(remote: Map<String, MutableSet<String>>) {
+        favoritesByUser.clear()
+        remote.forEach { (uid, ids) ->
+            favoritesByUser[uid] = ids.toMutableSet()
+        }
     }
 
     init {

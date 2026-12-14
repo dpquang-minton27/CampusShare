@@ -446,4 +446,120 @@ class CampusShareMvvmUnitTest {
             postRepository.adminDeletePost(testPostId, actingAdminId = "admin1")
         }
     }
+
+    // --- 12. Pending hide/restore never bypasses moderation & owner cannot unhide admin-hidden post ---
+
+    @Test
+    fun postRepository_hideAndRestore_preservesPendingStatusAndBlocksOwnerUnhidingAdminAction() {
+        val pendingPostId = "p_unit_pending_hide"
+        postRepository.createPost(
+            Post(
+                postId = pendingPostId,
+                ownerId = "u1",
+                ownerName = "Nguyễn Tấn Thắng",
+                categoryId = "books",
+                title = "Sách chờ duyệt ẩn thử",
+                description = "Kiểm tra không vượt qua duyệt bài",
+                postType = PostType.GIVE_AWAY,
+                postStatus = PostStatus.PENDING
+            )
+        )
+        try {
+            assertTrue(postRepository.hidePost(pendingPostId, actingUserId = "u1"))
+            assertEquals(PostStatus.HIDDEN, postRepository.getPostById(pendingPostId)?.postStatus)
+            assertEquals("OWNER", postRepository.getPostById(pendingPostId)?.hiddenBy)
+
+            // Restore must return to PENDING, not AVAILABLE
+            assertTrue(postRepository.restorePost(pendingPostId, actingUserId = "u1"))
+            assertEquals(PostStatus.PENDING, postRepository.getPostById(pendingPostId)?.postStatus)
+
+            // Admin hides the post -> owner MUST NOT be able to restore it
+            assertNotNull(postRepository.adminToggleHidePost(pendingPostId, actingAdminId = "admin1"))
+            assertEquals("ADMIN", postRepository.getPostById(pendingPostId)?.hiddenBy)
+            assertFalse(postRepository.restorePost(pendingPostId, actingUserId = "u1"))
+            assertEquals(PostStatus.HIDDEN, postRepository.getPostById(pendingPostId)?.postStatus)
+        } finally {
+            postRepository.adminDeletePost(pendingPostId, actingAdminId = "admin1")
+        }
+    }
+
+    // --- 13. updatePost protects immutable fields & blocks editing/deleting completed posts ---
+
+    @Test
+    fun postRepository_updateAndDelete_protectsImmutableFieldsAndCompletedHistory() {
+        val testPostId = "p_unit_immut_1"
+        val original = Post(
+            postId = testPostId,
+            ownerId = "u1",
+            ownerName = "Nguyễn Tấn Thắng",
+            categoryId = "books",
+            title = "Tiêu đề gốc",
+            description = "Mô tả gốc",
+            conditionPercent = 85,
+            pickupLocation = "Khu A",
+            postType = PostType.GIVE_AWAY,
+            postStatus = PostStatus.PENDING,
+            requestCount = 2,
+            createdAt = 123456789L
+        )
+        postRepository.createPost(original)
+        try {
+            val tampered = original.copy(
+                ownerId = "u2",
+                postStatus = PostStatus.AVAILABLE,
+                requestCount = 99,
+                createdAt = 999999999L,
+                title = "Tiêu đề mới"
+            )
+            assertTrue(postRepository.updatePost(tampered, actingUserId = "u1"))
+            val saved = postRepository.getPostById(testPostId)!!
+            assertEquals("Tiêu đề mới", saved.title)
+            assertEquals("u1", saved.ownerId)
+            assertEquals(PostStatus.PENDING, saved.postStatus)
+            assertEquals(2, saved.requestCount)
+            assertEquals(123456789L, saved.createdAt)
+
+            // Completed post p_demo_2 (TAKEN, owner u3) cannot be deleted by owner
+            assertFalse(postRepository.deletePost("p_demo_2", actingUserId = "u3"))
+            assertNotNull(postRepository.getPostById("p_demo_2"))
+        } finally {
+            postRepository.adminDeletePost(testPostId, actingAdminId = "admin1")
+        }
+    }
+
+    // --- 14. Duplicate postId point guard & message length 1..200 & favorite existence check ---
+
+    @Test
+    fun dataLayer_enforcesDuplicatePostGuardMessageLimitAndFavoritePostExistence() {
+        val owner = userRepository.getUserById("u1")!!
+        val initialPoints = owner.greenPoints
+        val dupId = "p_unit_dup_1"
+        val post = Post(
+            postId = dupId,
+            ownerId = owner.userId,
+            ownerName = owner.fullName,
+            categoryId = "tech",
+            title = "Chuột test trùng ID",
+            description = "Mô tả chuột test",
+            postType = PostType.GIVE_AWAY,
+            postStatus = PostStatus.AVAILABLE
+        )
+        try {
+            assertEquals(initialPoints + 10, postRepository.createPostAndAwardPoints(post, owner.userId))
+            // Second create with same postId must fail and NOT award points again
+            assertNull(postRepository.createPostAndAwardPoints(post, owner.userId))
+            assertEquals(initialPoints + 10, userRepository.getUserById("u1")!!.greenPoints)
+
+            // Message > 200 chars must be rejected
+            val tooLong = "a".repeat(201)
+            assertNull(requestRepository.sendRequest(dupId, actingUserId = "u2", message = tooLong))
+
+            // Non-existent postId must NOT be added to favorites
+            assertFalse(postRepository.toggleFavorite("u1", "p_does_not_exist_999"))
+            assertFalse(postRepository.isFavorite("u1", "p_does_not_exist_999"))
+        } finally {
+            postRepository.adminDeletePost(dupId, actingAdminId = "admin1")
+            AppDataStore.updateUser(userRepository.getUserById("u1")!!.copy(greenPoints = initialPoints))
+        }
+    }
 }

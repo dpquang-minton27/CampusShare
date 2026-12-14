@@ -1,0 +1,94 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function currentUserDoc() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function isActiveUser() {
+      return isSignedIn()
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && currentUserDoc().isLocked != true;
+    }
+
+    function isAdmin() {
+      return isActiveUser() && currentUserDoc().role == 'ADMIN';
+    }
+
+    match /categories/{categoryId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    match /users/{userId} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn()
+        && request.auth.uid == userId
+        && request.resource.data.role == 'STUDENT'
+        && request.resource.data.isLocked == false
+        && !('password' in request.resource.data);
+      allow update: if isAdmin() || (
+        isActiveUser()
+        && request.auth.uid == userId
+        && request.resource.data.role == resource.data.role
+        && request.resource.data.isLocked == resource.data.isLocked
+        && !('password' in request.resource.data)
+      );
+      allow delete: if false;
+    }
+
+    match /posts/{postId} {
+      allow read: if true;
+      allow create: if isActiveUser()
+        && request.resource.data.ownerId == request.auth.uid;
+      allow update: if isAdmin() || (
+        isActiveUser()
+        && resource.data.ownerId == request.auth.uid
+        && resource.data.postStatus != 'TAKEN'
+        && resource.data.postStatus != 'EXCHANGED'
+        && request.resource.data.ownerId == resource.data.ownerId
+      );
+      allow delete: if isAdmin() || (
+        isActiveUser()
+        && resource.data.ownerId == request.auth.uid
+        && resource.data.postStatus != 'TAKEN'
+        && resource.data.postStatus != 'EXCHANGED'
+      );
+    }
+
+    match /requests/{requestId} {
+      allow read: if isSignedIn() && (
+        isAdmin()
+        || resource.data.ownerId == request.auth.uid
+        || resource.data.requesterId == request.auth.uid
+      );
+      allow create: if isActiveUser()
+        && request.resource.data.requesterId == request.auth.uid
+        && request.resource.data.ownerId != request.auth.uid
+        && request.resource.data.message.size() >= 1
+        && request.resource.data.message.size() <= 200;
+      allow update: if isActiveUser() && (
+        resource.data.ownerId == request.auth.uid
+        || resource.data.requesterId == request.auth.uid
+      );
+      allow delete: if isAdmin();
+    }
+
+    match /favorites/{userId} {
+      allow read, write: if isActiveUser() && request.auth.uid == userId;
+    }
+
+    match /green_point_transactions/{txId} {
+      allow read: if isSignedIn() && (
+        isAdmin() || resource.data.userId == request.auth.uid
+      );
+      allow create: if isActiveUser() && request.resource.data.userId == request.auth.uid;
+      allow update, delete: if false;
+    }
+  }
+}

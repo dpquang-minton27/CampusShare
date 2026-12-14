@@ -61,6 +61,8 @@ class MyPostsViewModel(application: Application) : AndroidViewModel(application)
         _postsState.value = MyPostsState(active, pending, completed, hidden)
     }
 
+    val syncVersion: LiveData<Long> = postRepository.syncVersion
+
     fun deletePost(postId: String): Boolean {
         val userId = sessionRepository.getCurrentUser()?.userId ?: return false
         val deleted = postRepository.deletePost(postId, actingUserId = userId)
@@ -68,5 +70,23 @@ class MyPostsViewModel(application: Application) : AndroidViewModel(application)
             loadMyPosts()
         }
         return deleted
+    }
+
+    fun hidePost(postId: String): Boolean {
+        val userId = sessionRepository.getCurrentUser()?.userId ?: return false
+        val hidden = postRepository.hidePost(postId, actingUserId = userId)
+        if (hidden) {
+            loadMyPosts()
+        }
+        return hidden
+    }
+
+    fun restorePost(postId: String): Boolean {
+        val userId = sessionRepository.getCurrentUser()?.userId ?: return false
+        val restored = postRepository.restorePost(postId, actingUserId = userId)
+        if (restored) {
+            loadMyPosts()
+        }
+        return restored
     }
 }
