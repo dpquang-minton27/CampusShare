@@ -357,7 +357,21 @@ object AppDataStore {
         }
     }
 
+    @Synchronized
     fun sendRequest(post: Post, requester: User, message: String): ExchangeRequest? {
+        return sendRequestById(post.postId, requester.userId, message)
+    }
+
+    /** Đọc lại bài đăng & người dùng mới nhất từ store để tránh dùng đối tượng Post cũ từ UI */
+    @Synchronized
+    fun sendRequestById(postId: String, actingUserId: String, message: String): ExchangeRequest? {
+        if (postId.isBlank() || actingUserId.isBlank() || message.isBlank()) return null
+        val pIdx = posts.indexOfFirst { it.postId == postId }
+        if (pIdx == -1) return null
+        val post = posts[pIdx]
+        val requester = registeredAccounts.firstOrNull { it.first.userId == actingUserId }?.first ?: return null
+        if (requester.isLocked) return null
+
         val alreadySent = requests.any { it.postId == post.postId && it.requesterId == requester.userId }
         if (alreadySent || post.ownerId == requester.userId || post.postStatus != PostStatus.AVAILABLE) {
             return null
@@ -380,12 +394,40 @@ object AppDataStore {
             requestStatus = RequestStatus.PENDING
         )
         requests.add(0, req)
-
-        val pIdx = posts.indexOfFirst { it.postId == post.postId }
-        if (pIdx != -1) {
-            posts[pIdx] = posts[pIdx].copy(requestCount = posts[pIdx].requestCount + 1)
-        }
+        posts[pIdx] = post.copy(requestCount = post.requestCount + 1)
         return req
+    }
+
+    @Synchronized
+    fun getAuthorizedContact(requestId: String, actingUserId: String): ContactInfo? {
+        if (requestId.isBlank() || actingUserId.isBlank()) return null
+        val req = requests.firstOrNull { it.requestId == requestId } ?: return null
+        if (req.requestStatus != RequestStatus.ACCEPTED) return null
+        val isOwner = req.ownerId == actingUserId
+        val isRequester = req.requesterId == actingUserId
+        if (!isOwner && !isRequester) return null
+
+        val partnerId = if (isOwner) req.requesterId else req.ownerId
+        val partnerUser = registeredAccounts.firstOrNull { it.first.userId == partnerId }?.first
+        val fallbackPhone = if (isOwner) req.requesterPhone else req.ownerPhone
+        val phone = partnerUser?.phone?.trim()?.ifBlank { null }
+            ?: fallbackPhone.trim().ifBlank { null }
+        val zalo = partnerUser?.zaloPhone?.trim()?.ifBlank { null } ?: phone
+        val partnerName = partnerUser?.fullName?.ifBlank { null }
+            ?: if (isOwner) req.requesterName else req.ownerName
+        val roleLabel = if (isOwner) {
+            "Người nhận được duyệt • Điểm hẹn: ${req.pickupLocation}"
+        } else {
+            "Chủ bài đăng đã duyệt • Điểm hẹn: ${req.pickupLocation}"
+        }
+        return ContactInfo(
+            userId = partnerId,
+            fullName = partnerName,
+            phone = phone,
+            zalo = zalo,
+            roleLabel = roleLabel,
+            pickupLocation = req.pickupLocation
+        )
     }
 
     fun createPostAndAwardPoints(
@@ -415,12 +457,15 @@ object AppDataStore {
         return updatedOwner.greenPoints
     }
 
+    @Synchronized
     fun cancelRequest(requestId: String, actingUserId: String): Boolean {
         if (actingUserId.isBlank()) return false
-        val req = requests.firstOrNull { it.requestId == requestId } ?: return false
+        val idx = requests.indexOfFirst { it.requestId == requestId }
+        if (idx == -1) return false
+        val req = requests[idx]
         if (req.requesterId != actingUserId) return false
         if (req.requestStatus != RequestStatus.PENDING) return false
-        req.requestStatus = RequestStatus.CANCELLED
+        requests[idx] = req.copy(requestStatus = RequestStatus.CANCELLED)
         val pIdx = posts.indexOfFirst { it.postId == req.postId }
         if (pIdx != -1) {
             val nextCount = (posts[pIdx].requestCount - 1).coerceAtLeast(0)
@@ -429,21 +474,27 @@ object AppDataStore {
         return true
     }
 
+    @Synchronized
     fun rejectRequest(
         requestId: String,
         reason: String = "Chủ bài đăng đã từ chối",
         actingUserId: String
     ): Boolean {
         if (actingUserId.isBlank()) return false
-        val req = requests.firstOrNull { it.requestId == requestId } ?: return false
+        val idx = requests.indexOfFirst { it.requestId == requestId }
+        if (idx == -1) return false
+        val req = requests[idx]
         if (req.ownerId != actingUserId) return false
         if (req.requestStatus != RequestStatus.PENDING) return false
-        req.requestStatus = RequestStatus.REJECTED
-        req.rejectReason = reason
+        requests[idx] = req.copy(
+            requestStatus = RequestStatus.REJECTED,
+            rejectReason = reason
+        )
         return true
     }
 
     /** Chấp nhận 1 người nhận duy nhất: khóa bài đăng, từ chối các yêu cầu còn lại và cộng +20 Điểm Sống Xanh cho chủ bài */
+    @Synchronized
     fun acceptRequest(postId: String, requestId: String, actingUserId: String): Boolean {
         if (actingUserId.isBlank()) return false
         val winner = requests.firstOrNull { it.requestId == requestId && it.postId == postId } ?: return false
@@ -463,13 +514,16 @@ object AppDataStore {
         }
         posts[postIdx] = post.copy(postStatus = nextPostStatus)
 
-        requests.forEach { item ->
+        for (i in requests.indices) {
+            val item = requests[i]
             if (item.postId == postId) {
                 if (item.requestId == requestId) {
-                    item.requestStatus = RequestStatus.ACCEPTED
+                    requests[i] = item.copy(requestStatus = RequestStatus.ACCEPTED)
                 } else if (item.requestStatus == RequestStatus.PENDING) {
-                    item.requestStatus = RequestStatus.REJECTED
-                    item.rejectReason = "Chủ bài đăng đã chọn trao cho sinh viên khác"
+                    requests[i] = item.copy(
+                        requestStatus = RequestStatus.REJECTED,
+                        rejectReason = "Chủ bài đăng đã chọn trao cho sinh viên khác"
+                    )
                 }
             }
         }
@@ -490,10 +544,44 @@ object AppDataStore {
         CategoryItem("study", "Dụng cụ học tập", "Balo, thước kỹ thuật, bảng vẽ, dụng cụ thực hành")
     )
 
-    fun adminToggleHidePost(postId: String): Post? {
+    fun isActiveAdmin(userId: String): Boolean {
+        if (userId.isBlank()) return false
+        return registeredAccounts.any { (user, _) ->
+            user.userId == userId && user.role == "ADMIN" && !user.isLocked
+        }
+    }
+
+    @Synchronized
+    fun hidePostByOwner(postId: String, actingUserId: String): Boolean {
+        if (actingUserId.isBlank()) return false
+        val idx = posts.indexOfFirst { it.postId == postId }
+        if (idx == -1) return false
+        val old = posts[idx]
+        if (old.ownerId != actingUserId) return false
+        if (old.postStatus != PostStatus.AVAILABLE && old.postStatus != PostStatus.PENDING) return false
+        posts[idx] = old.copy(postStatus = PostStatus.HIDDEN)
+        return true
+    }
+
+    @Synchronized
+    fun restorePostByOwner(postId: String, actingUserId: String): Boolean {
+        if (actingUserId.isBlank()) return false
+        val idx = posts.indexOfFirst { it.postId == postId }
+        if (idx == -1) return false
+        val old = posts[idx]
+        if (old.ownerId != actingUserId) return false
+        if (old.postStatus != PostStatus.HIDDEN) return false
+        posts[idx] = old.copy(postStatus = PostStatus.AVAILABLE)
+        return true
+    }
+
+    @Synchronized
+    fun adminToggleHidePost(postId: String, actingAdminId: String): Post? {
+        if (!isActiveAdmin(actingAdminId)) return null
         val idx = posts.indexOfFirst { it.postId == postId }
         if (idx == -1) return null
         val old = posts[idx]
+        if (old.postStatus == PostStatus.TAKEN || old.postStatus == PostStatus.EXCHANGED) return null
         val nextStatus = if (old.postStatus == PostStatus.HIDDEN) {
             PostStatus.AVAILABLE
         } else {
@@ -504,10 +592,17 @@ object AppDataStore {
         return updated
     }
 
-    fun adminDeletePost(postId: String) {
-        posts.removeAll { it.postId == postId }
+    @Synchronized
+    fun adminDeletePost(postId: String, actingAdminId: String): Boolean {
+        if (!isActiveAdmin(actingAdminId)) return false
+        return deletePostInternal(postId)
+    }
+
+    internal fun deletePostInternal(postId: String): Boolean {
+        val removed = posts.removeAll { it.postId == postId }
         requests.removeAll { it.postId == postId }
         favoritesByUser.values.forEach { it.remove(postId) }
+        return removed
     }
 
     fun addCategory(name: String, description: String): CategoryItem {
@@ -537,22 +632,26 @@ object AppDataStore {
         return false
     }
 
-    fun adminApprovePost(postId: String) {
+    @Synchronized
+    fun adminApprovePost(postId: String, actingAdminId: String): Boolean {
+        if (!isActiveAdmin(actingAdminId)) return false
         val idx = posts.indexOfFirst { it.postId == postId }
-        if (idx != -1) {
-            posts[idx] = posts[idx].copy(postStatus = PostStatus.AVAILABLE)
-        }
+        if (idx == -1) return false
+        if (posts[idx].postStatus != PostStatus.PENDING) return false
+        posts[idx] = posts[idx].copy(postStatus = PostStatus.AVAILABLE)
+        return true
     }
 
-    fun adminToggleLockUser(userId: String): Boolean {
+    @Synchronized
+    fun adminToggleLockUser(userId: String, actingAdminId: String): Boolean? {
+        if (!isActiveAdmin(actingAdminId)) return null
         val idx = registeredAccounts.indexOfFirst { it.first.userId == userId }
-        if (idx != -1) {
-            val (user, pass) = registeredAccounts[idx]
-            val updated = user.copy(isLocked = !user.isLocked)
-            registeredAccounts[idx] = updated to pass
-            return updated.isLocked
-        }
-        return false
+        if (idx == -1) return null
+        val (user, pass) = registeredAccounts[idx]
+        if (user.role == "ADMIN") return null
+        val updated = user.copy(isLocked = !user.isLocked)
+        registeredAccounts[idx] = updated to pass
+        return updated.isLocked
     }
 
     init {

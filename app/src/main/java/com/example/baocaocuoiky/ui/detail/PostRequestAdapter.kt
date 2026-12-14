@@ -55,6 +55,12 @@ class PostRequestAdapter(
                     tvDecisionStatus.backgroundTintList = ColorStateList.valueOf(
                         ContextCompat.getColor(ctx, R.color.status_green_bg)
                     )
+                } else if (req.requestStatus == RequestStatus.CANCELLED) {
+                    tvDecisionStatus.text = "Đã hủy yêu cầu"
+                    tvDecisionStatus.setTextColor(ContextCompat.getColor(ctx, R.color.text_secondary))
+                    tvDecisionStatus.backgroundTintList = ColorStateList.valueOf(
+                        ContextCompat.getColor(ctx, R.color.bg_screen)
+                    )
                 } else {
                     val reasonNote = if (req.rejectReason.isNotBlank()) "\nLý do: ${req.rejectReason}" else ""
                     tvDecisionStatus.text = "✕ Đã từ chối yêu cầu$reasonNote"

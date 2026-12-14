@@ -60,16 +60,23 @@ class AdminDashboardActivity : AppCompatActivity() {
                 })
             },
             onApprove = { post ->
-                viewModel.approvePost(post.postId)
-                Toast.makeText(this, "Đã duyệt bài \"${post.title}\"", Toast.LENGTH_SHORT).show()
+                val ok = viewModel.approvePost(post.postId)
+                val msg = if (ok) "Đã duyệt bài \"${post.title}\"" else "Không thể duyệt bài đăng này"
+                Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+                refreshUI()
             },
             onDelete = { post -> showRejectDialog(post) }
         )
 
         userAdapter = AdminUserAdapter(emptyList()) { user ->
             val lockedNow = viewModel.toggleLockUser(user.userId)
-            val msg = if (lockedNow) "Đã khóa tài khoản ${user.fullName}" else "Đã mở khóa ${user.fullName}"
+            val msg = when (lockedNow) {
+                true -> "Đã khóa tài khoản ${user.fullName}"
+                false -> "Đã mở khóa ${user.fullName}"
+                null -> "Không có quyền thay đổi trạng thái tài khoản này"
+            }
             Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+            refreshUI()
         }
 
         binding.rvAdminList.layoutManager = LinearLayoutManager(this)

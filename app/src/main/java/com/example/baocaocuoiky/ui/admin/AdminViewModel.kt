@@ -96,19 +96,24 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
         updateStats()
     }
 
-    fun approvePost(postId: String) {
-        postRepository.adminApprovePost(postId)
-        loadPosts()
+    fun approvePost(postId: String): Boolean {
+        val adminId = sessionRepository.getCurrentUser()?.userId ?: return false
+        val ok = postRepository.adminApprovePost(postId, actingAdminId = adminId)
+        if (ok) loadPosts()
+        return ok
     }
 
-    fun deletePost(postId: String) {
-        postRepository.adminDeletePost(postId)
-        loadPosts()
+    fun deletePost(postId: String): Boolean {
+        val adminId = sessionRepository.getCurrentUser()?.userId ?: return false
+        val ok = postRepository.adminDeletePost(postId, actingAdminId = adminId)
+        if (ok) loadPosts()
+        return ok
     }
 
-    fun toggleLockUser(userId: String): Boolean {
-        val lockedNow = userRepository.toggleLockUser(userId)
-        loadUsers()
+    fun toggleLockUser(userId: String): Boolean? {
+        val adminId = sessionRepository.getCurrentUser()?.userId ?: return null
+        val lockedNow = userRepository.toggleLockUser(userId, actingAdminId = adminId)
+        if (lockedNow != null) loadUsers()
         return lockedNow
     }
 

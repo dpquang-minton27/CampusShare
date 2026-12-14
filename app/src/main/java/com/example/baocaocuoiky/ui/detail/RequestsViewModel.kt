@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.LiveData
 import androidx.lifecycle.MutableLiveData
+import com.example.baocaocuoiky.data.model.ContactInfo
 import com.example.baocaocuoiky.data.model.ExchangeRequest
 import com.example.baocaocuoiky.data.model.User
 import com.example.baocaocuoiky.data.repository.RequestRepository
@@ -94,6 +95,11 @@ class RequestsViewModel(application: Application) : AndroidViewModel(application
             RequestActionResult.Failure("Không thể hủy yêu cầu này.")
         }
         loadRequests(isReceivedTab = false)
+    }
+
+    fun getAuthorizedContact(requestId: String): ContactInfo? {
+        val uid = getCurrentUserId() ?: return null
+        return requestRepository.getAuthorizedContact(requestId, actingUserId = uid)
     }
 
     fun clearActionResult() {

@@ -6,38 +6,52 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
-import com.example.baocaocuoiky.data.model.ExchangeRequest
+import com.example.baocaocuoiky.data.model.ContactInfo
 import com.example.baocaocuoiky.databinding.BottomSheetContactBinding
 import com.google.android.material.bottomsheet.BottomSheetDialog
 
 object ContactBottomSheet {
 
-    fun show(context: Context, request: ExchangeRequest, currentUserId: String) {
+    fun show(context: Context, contact: ContactInfo) {
         val dialog = BottomSheetDialog(context)
         val binding = BottomSheetContactBinding.inflate(dialog.layoutInflater)
         dialog.setContentView(binding.root)
 
-        val isOwner = request.ownerId == currentUserId
-        val partnerName = if (isOwner) request.requesterName else request.ownerName
-        val partnerPhone = if (isOwner) "0905888999" else request.ownerPhone.ifBlank { "0905123456" }
+        val phone = contact.phone?.trim()?.ifBlank { null }
+        val zalo = contact.zalo?.trim()?.ifBlank { null } ?: phone
 
-        binding.tvContactRole.text = if (isOwner) {
-            "Người nhận được duyệt • Điểm hẹn: ${request.pickupLocation}"
+        binding.tvContactRole.text = contact.roleLabel
+        binding.tvContactName.text = "Sinh viên: ${contact.fullName}"
+        binding.tvContactPhone.text = if (phone != null) {
+            "Số điện thoại: $phone"
         } else {
-            "Chủ bài đăng đã duyệt • Điểm hẹn: ${request.pickupLocation}"
+            "Số điện thoại: Chưa cập nhật"
         }
-        binding.tvContactName.text = "Sinh viên: $partnerName"
-        binding.tvContactPhone.text = "Số điện thoại: $partnerPhone"
-        binding.tvContactZalo.text = "Zalo liên hệ: $partnerPhone"
+        binding.tvContactZalo.text = if (zalo != null) {
+            "Zalo liên hệ: $zalo"
+        } else {
+            "Zalo liên hệ: Chưa cập nhật"
+        }
 
+        val copyValue = phone ?: zalo
+        binding.btnCopyPhone.isEnabled = copyValue != null
         binding.btnCopyPhone.setOnClickListener {
+            if (copyValue == null) {
+                Toast.makeText(context, "Đối tác chưa cung cấp số liên hệ.", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
             val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-            clipboard.setPrimaryClip(ClipData.newPlainText("SĐT CampusShare", partnerPhone))
-            Toast.makeText(context, "Đã sao chép SĐT / Zalo: $partnerPhone", Toast.LENGTH_SHORT).show()
+            clipboard.setPrimaryClip(ClipData.newPlainText("SĐT CampusShare", copyValue))
+            Toast.makeText(context, "Đã sao chép SĐT / Zalo: $copyValue", Toast.LENGTH_SHORT).show()
         }
 
+        binding.btnCallPhone.isEnabled = phone != null
         binding.btnCallPhone.setOnClickListener {
-            val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:$partnerPhone"))
+            if (phone == null) {
+                Toast.makeText(context, "Đối tác chưa cung cấp số điện thoại.", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+            val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:$phone"))
             context.startActivity(intent)
         }
 

@@ -278,7 +278,16 @@ class PostDetailActivity : AppCompatActivity() {
                         binding.btnPrimaryAction.isEnabled = true
                         binding.btnPrimaryAction.text = "LI\u00caN H\u1ec6 S\u0110T / ZALO"
                         binding.btnPrimaryAction.setOnClickListener {
-                            ContactBottomSheet.show(this, myRequest, currentUser.userId)
+                            val contact = viewModel.getAuthorizedContact(myRequest.requestId)
+                            if (contact != null) {
+                                ContactBottomSheet.show(this, contact)
+                            } else {
+                                Toast.makeText(
+                                    this,
+                                    "Bạn không có quyền xem thông tin liên hệ này.",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
                         }
                     }
                     RequestStatus.REJECTED -> {

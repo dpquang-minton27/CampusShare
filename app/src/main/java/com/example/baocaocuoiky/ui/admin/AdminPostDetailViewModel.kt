@@ -1,11 +1,13 @@
 package com.example.baocaocuoiky.ui.admin
 
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.LiveData
 import androidx.lifecycle.MutableLiveData
-import androidx.lifecycle.ViewModel
 import com.example.baocaocuoiky.data.model.Post
 import com.example.baocaocuoiky.data.model.User
 import com.example.baocaocuoiky.data.repository.PostRepository
+import com.example.baocaocuoiky.data.repository.SessionRepository
 import com.example.baocaocuoiky.data.repository.UserRepository
 
 data class PostWithOwner(
@@ -13,10 +15,11 @@ data class PostWithOwner(
     val owner: User?
 )
 
-class AdminPostDetailViewModel(
-    private val postRepository: PostRepository = PostRepository(),
+class AdminPostDetailViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val postRepository: PostRepository = PostRepository()
     private val userRepository: UserRepository = UserRepository()
-) : ViewModel() {
+    private val sessionRepository: SessionRepository = SessionRepository(application)
 
     private val _postWithOwner = MutableLiveData<PostWithOwner?>()
     val postWithOwner: LiveData<PostWithOwner?> = _postWithOwner
@@ -27,11 +30,13 @@ class AdminPostDetailViewModel(
         _postWithOwner.value = if (post != null) PostWithOwner(post, owner) else null
     }
 
-    fun approvePost(postId: String) {
-        postRepository.adminApprovePost(postId)
+    fun approvePost(postId: String): Boolean {
+        val adminId = sessionRepository.getCurrentUser()?.userId ?: return false
+        return postRepository.adminApprovePost(postId, actingAdminId = adminId)
     }
 
-    fun deletePost(postId: String) {
-        postRepository.adminDeletePost(postId)
+    fun deletePost(postId: String): Boolean {
+        val adminId = sessionRepository.getCurrentUser()?.userId ?: return false
+        return postRepository.adminDeletePost(postId, actingAdminId = adminId)
     }
 }

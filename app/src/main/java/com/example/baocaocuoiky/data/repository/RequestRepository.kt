@@ -1,6 +1,7 @@
 package com.example.baocaocuoiky.data.repository
 
 import com.example.baocaocuoiky.data.local.AppDataStore
+import com.example.baocaocuoiky.data.model.ContactInfo
 import com.example.baocaocuoiky.data.model.ExchangeRequest
 import com.example.baocaocuoiky.data.model.Post
 import com.example.baocaocuoiky.data.model.User
@@ -23,8 +24,16 @@ class RequestRepository {
         return AppDataStore.requests.filter { it.postId == postId }
     }
     
+    fun sendRequest(postId: String, actingUserId: String, message: String): ExchangeRequest? {
+        return AppDataStore.sendRequestById(postId, actingUserId, message)
+    }
+
     fun sendRequest(post: Post, requester: User, message: String): ExchangeRequest? {
-        return AppDataStore.sendRequest(post, requester, message)
+        return AppDataStore.sendRequestById(post.postId, requester.userId, message)
+    }
+
+    fun getAuthorizedContact(requestId: String, actingUserId: String): ContactInfo? {
+        return AppDataStore.getAuthorizedContact(requestId, actingUserId)
     }
     
     fun cancelRequest(requestId: String, actingUserId: String): Boolean {

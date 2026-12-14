@@ -53,6 +53,12 @@ class RequestAdapter(
             val gray = ContextCompat.getColor(ctx, R.color.text_secondary)
             val grayBg = ContextCompat.getColor(ctx, R.color.bg_screen)
 
+            // Reset màu bước 2 trước khi bind để tránh lỗi tái sử dụng ViewHolder
+            val primaryBlue = ContextCompat.getColor(ctx, R.color.primary_blue)
+            val primaryBlueLight = ContextCompat.getColor(ctx, R.color.primary_blue_light)
+            tvStep2.setTextColor(primaryBlue)
+            tvStep2.backgroundTintList = ColorStateList.valueOf(primaryBlueLight)
+
             when (req.requestStatus) {
                 RequestStatus.PENDING -> {
                     tvStep3.text = "3. Chờ kết quả"

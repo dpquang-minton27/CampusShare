@@ -46,7 +46,14 @@ class RequestsActivity : AppCompatActivity() {
             onCancel = { req ->
                 viewModel.cancelRequest(req.requestId)
             },
-            onContact = { req -> ContactBottomSheet.show(this, req, uid) }
+            onContact = { req ->
+                val contact = viewModel.getAuthorizedContact(req.requestId)
+                if (contact != null) {
+                    ContactBottomSheet.show(this, contact)
+                } else {
+                    Toast.makeText(this, "Bạn không có quyền xem thông tin liên hệ này.", Toast.LENGTH_SHORT).show()
+                }
+            }
         )
 
         binding.rvRequests.layoutManager = LinearLayoutManager(this)
@@ -98,6 +105,11 @@ class RequestsActivity : AppCompatActivity() {
             override fun onTabReselected(tab: TabLayout.Tab?) = Unit
         })
 
+        viewModel.loadRequests(currentTab == 1)
+    }
+
+    override fun onResume() {
+        super.onResume()
         viewModel.loadRequests(currentTab == 1)
     }
 

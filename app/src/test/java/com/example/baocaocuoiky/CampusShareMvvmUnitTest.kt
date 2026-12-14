@@ -158,7 +158,7 @@ class CampusShareMvvmUnitTest {
             assertEquals("https://example.com/new.jpg", reloaded.imageUrl)
             assertEquals(2, reloaded.imageUrls.size)
         } finally {
-            postRepository.adminDeletePost(testPostId)
+            postRepository.adminDeletePost(testPostId, actingAdminId = "admin1")
         }
     }
 
@@ -212,15 +212,16 @@ class CampusShareMvvmUnitTest {
             // Owner accepts req1
             assertTrue(requestRepository.acceptRequest(testPostId, req1.requestId, actingUserId = "u1"))
             assertEquals(PostStatus.TAKEN, postRepository.getPostById(testPostId)?.postStatus)
-            assertEquals(RequestStatus.ACCEPTED, req1.requestStatus)
-            assertEquals(RequestStatus.REJECTED, req2.requestStatus)
+            val updatedReqs = requestRepository.getRequestsByPostId(testPostId)
+            assertEquals(RequestStatus.ACCEPTED, updatedReqs.first { it.requestId == req1.requestId }.requestStatus)
+            assertEquals(RequestStatus.REJECTED, updatedReqs.first { it.requestId == req2.requestId }.requestStatus)
             assertEquals(initialPoints + 20, userRepository.getUserById("u1")!!.greenPoints)
 
             // Second accept on same post must fail and NOT add points again
             assertFalse(requestRepository.acceptRequest(testPostId, req2.requestId, actingUserId = "u1"))
             assertEquals(initialPoints + 20, userRepository.getUserById("u1")!!.greenPoints)
         } finally {
-            postRepository.adminDeletePost(testPostId)
+            postRepository.adminDeletePost(testPostId, actingAdminId = "admin1")
             // Restore u1 greenPoints
             AppDataStore.updateUser(userRepository.getUserById("u1")!!.copy(greenPoints = initialPoints))
         }
@@ -264,7 +265,7 @@ class CampusShareMvvmUnitTest {
             assertFalse(postRepository.updatePost(post.copy(title = "Hack"), actingUserId = ""))
             assertFalse(postRepository.deletePost(testPostId, actingUserId = ""))
         } finally {
-            postRepository.adminDeletePost(testPostId)
+            postRepository.adminDeletePost(testPostId, actingAdminId = "admin1")
         }
     }
 
@@ -348,8 +349,101 @@ class CampusShareMvvmUnitTest {
             assertNull(postRepository.createPostAndAwardPoints(lockedPost, actingUserId = "u_locked"))
             assertNull(postRepository.getPostById("p_unit_locked_1"))
         } finally {
-            postRepository.adminDeletePost(newPostId)
+            postRepository.adminDeletePost(newPostId, actingAdminId = "admin1")
             AppDataStore.updateUser(userRepository.getUserById("u1")!!.copy(greenPoints = initialPoints))
+        }
+    }
+
+    // --- 9. Authorized Contact privacy (CONTACT01-04) ---
+
+    @Test
+    fun requestRepository_getAuthorizedContact_returnsPartnerOnlyForAcceptedParties() {
+        // req_sent_2 is ACCEPTED: owner u3 (Trần Anh), requester u1 (Nguyễn Tấn Thắng)
+        val ownerView = requestRepository.getAuthorizedContact("req_sent_2", actingUserId = "u3")
+        assertNotNull(ownerView)
+        assertEquals("u1", ownerView!!.userId)
+        assertEquals("0796658054", ownerView.phone)
+
+        val requesterView = requestRepository.getAuthorizedContact("req_sent_2", actingUserId = "u1")
+        assertNotNull(requesterView)
+        assertEquals("u3", requesterView!!.userId)
+        assertEquals("0796658054", requesterView.phone)
+
+        // Outsider u2 must be rejected
+        assertNull(requestRepository.getAuthorizedContact("req_sent_2", actingUserId = "u2"))
+        // PENDING request (req_sent_1) must be rejected even for requester u1
+        assertNull(requestRepository.getAuthorizedContact("req_sent_1", actingUserId = "u1"))
+        // REJECTED request (req_sent_3) must be rejected
+        assertNull(requestRepository.getAuthorizedContact("req_sent_3", actingUserId = "u1"))
+    }
+
+    // --- 10. Admin permission enforcement (ADMIN01-05) ---
+
+    @Test
+    fun adminOperations_rejectNormalStudentAndAllowActiveAdmin() {
+        val pendingId = "p_unit_admin_1"
+        postRepository.createPost(
+            Post(
+                postId = pendingId,
+                ownerId = "u1",
+                ownerName = "Nguyễn Tấn Thắng",
+                categoryId = "books",
+                title = "Sách chờ duyệt test",
+                description = "Mô tả sách chờ duyệt test",
+                postType = PostType.GIVE_AWAY,
+                postStatus = PostStatus.PENDING
+            )
+        )
+        try {
+            // Normal student u1 must be rejected
+            assertFalse(postRepository.adminApprovePost(pendingId, actingAdminId = "u1"))
+            assertFalse(postRepository.adminDeletePost(pendingId, actingAdminId = "u1"))
+            assertNull(userRepository.toggleLockUser("u2", actingAdminId = "u1"))
+
+            // Active admin1 succeeds
+            assertTrue(postRepository.adminApprovePost(pendingId, actingAdminId = "admin1"))
+            assertEquals(PostStatus.AVAILABLE, postRepository.getPostById(pendingId)?.postStatus)
+            // Cannot lock another ADMIN
+            assertNull(userRepository.toggleLockUser("admin1", actingAdminId = "admin1"))
+        } finally {
+            postRepository.adminDeletePost(pendingId, actingAdminId = "admin1")
+        }
+    }
+
+    // --- 11. Owner hide/restore post cannot reopen TAKEN/EXCHANGED (POST09-11) ---
+
+    @Test
+    fun postRepository_hideAndRestorePost_respectsOwnershipAndNeverReopensCompletedPost() {
+        val testPostId = "p_unit_hide_1"
+        postRepository.createPost(
+            Post(
+                postId = testPostId,
+                ownerId = "u1",
+                ownerName = "Nguyễn Tấn Thắng",
+                categoryId = "books",
+                title = "Sách test ẩn/hiện",
+                description = "Mô tả sách test ẩn/hiện",
+                postType = PostType.GIVE_AWAY,
+                postStatus = PostStatus.AVAILABLE
+            )
+        )
+        try {
+            // Non-owner cannot hide
+            assertFalse(postRepository.hidePost(testPostId, actingUserId = "u2"))
+            // Owner hides AVAILABLE -> HIDDEN
+            assertTrue(postRepository.hidePost(testPostId, actingUserId = "u1"))
+            assertEquals(PostStatus.HIDDEN, postRepository.getPostById(testPostId)?.postStatus)
+            // Sending request to HIDDEN post must fail
+            assertNull(requestRepository.sendRequest(testPostId, actingUserId = "u2", message = "Xin nhận"))
+            // Owner restores HIDDEN -> AVAILABLE
+            assertTrue(postRepository.restorePost(testPostId, actingUserId = "u1"))
+            assertEquals(PostStatus.AVAILABLE, postRepository.getPostById(testPostId)?.postStatus)
+
+            // Completed post (p_demo_2 is TAKEN, owner u3) CANNOT be restored to AVAILABLE
+            assertFalse(postRepository.restorePost("p_demo_2", actingUserId = "u3"))
+            assertEquals(PostStatus.TAKEN, postRepository.getPostById("p_demo_2")?.postStatus)
+        } finally {
+            postRepository.adminDeletePost(testPostId, actingAdminId = "admin1")
         }
     }
 }

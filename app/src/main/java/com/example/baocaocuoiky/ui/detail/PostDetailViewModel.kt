@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.LiveData
 import androidx.lifecycle.MutableLiveData
+import com.example.baocaocuoiky.data.model.ContactInfo
 import com.example.baocaocuoiky.data.model.ExchangeRequest
 import com.example.baocaocuoiky.data.model.Post
 import com.example.baocaocuoiky.data.model.PostStatus
@@ -63,10 +64,14 @@ class PostDetailViewModel(application: Application) : AndroidViewModel(applicati
 
     fun sendRequest(postId: String, message: String): Boolean {
         val currentUser = sessionRepository.getCurrentUser() ?: return false
-        val post = postRepository.getPostById(postId) ?: return false
-        val request = requestRepository.sendRequest(post, currentUser, message)
+        val request = requestRepository.sendRequest(postId, currentUser.userId, message)
         loadPost(postId)
         return request != null
+    }
+
+    fun getAuthorizedContact(requestId: String): ContactInfo? {
+        val currentUser = sessionRepository.getCurrentUser() ?: return null
+        return requestRepository.getAuthorizedContact(requestId, actingUserId = currentUser.userId)
     }
 
     fun cancelRequest(postId: String, requestId: String): Boolean {
