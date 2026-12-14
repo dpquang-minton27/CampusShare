@@ -3,11 +3,12 @@ package com.example.baocaocuoiky.data.local
 import com.example.baocaocuoiky.data.model.*
 import android.content.Context
 import android.util.Log
+import androidx.lifecycle.LiveData
+import androidx.lifecycle.MutableLiveData
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
 
-// Đặt ngay phía trên dòng: object AppDataStore {
 
 data class CategoryItem(
     val id: String,
@@ -21,6 +22,8 @@ object AppDataStore {
     @Volatile private var localDatabase: LocalDatabase? = null
     private var lastKnownGoodSnapshot: String? = null
     private val encodedPasswords = mutableMapOf<String, String>()
+    private val _changeVersion = MutableLiveData(0L)
+    val changeVersion: LiveData<Long> = _changeVersion
 
     @Synchronized
     fun initialize(context: Context) {
@@ -28,21 +31,23 @@ object AppDataStore {
         val database = LocalDatabase(context.applicationContext)
         localDatabase = database
         val candidates = database.loadSnapshots()
-        var restored = false
-        for (candidate in candidates) {
+        var restoredIndex = -1
+        for ((index, candidate) in candidates.withIndex()) {
             try {
                 restoreState(JSONObject(candidate))
                 lastKnownGoodSnapshot = candidate
-                restored = true
+                restoredIndex = index
                 break
             } catch (error: Exception) {
                 Log.w(TAG, "Không thể đọc snapshot Local; thử bản sao lưu: ${error.message}")
             }
         }
+        val restored = restoredIndex >= 0
         if (!restored && candidates.isNotEmpty()) {
             Log.e(TAG, "Snapshot Local và bản sao lưu không hợp lệ; khởi tạo dữ liệu mẫu.")
         }
-        persist()
+        val needsPasswordMigration = registeredAccounts.any { !LocalPasswordHasher.isEncoded(it.second) }
+        if (!restored || restoredIndex > 0 || needsPasswordMigration) persist()
     }
 
     @Synchronized
@@ -64,8 +69,12 @@ object AppDataStore {
                 .put("favorites", JSONObject().apply { favoritesByUser.forEach { (id, ids) -> put(id, JSONArray(ids.toList())) } })
             val snapshot = root.toString()
             val saved = store.saveSnapshot(snapshot, lastKnownGoodSnapshot)
-            if (saved) lastKnownGoodSnapshot = snapshot
-            else Log.e(TAG, "Không thể ghi dữ liệu CampusShare vào SQLite.")
+            if (saved) {
+                lastKnownGoodSnapshot = snapshot
+                _changeVersion.postValue((_changeVersion.value ?: 0L) + 1L)
+            } else {
+                Log.e(TAG, "Không thể ghi dữ liệu CampusShare vào SQLite.")
+            }
             saved
         } catch (error: Exception) {
             Log.e(TAG, "Lỗi khi lưu dữ liệu cục bộ.", error); false
@@ -448,6 +457,7 @@ object AppDataStore {
         val index = registeredAccounts.indexOfFirst { it.first.userId == updated.userId }
         if (index != -1) {
             val oldPass = registeredAccounts[index].second
+            if (registeredAccounts[index].first == updated) return
             registeredAccounts[index] = Pair(updated, oldPass)
             persist()
         }

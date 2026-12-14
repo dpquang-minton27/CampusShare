@@ -1,11 +1,14 @@
 package com.example.baocaocuoiky.data.repository
 
+import androidx.lifecycle.LiveData
 import com.example.baocaocuoiky.data.local.AppDataStore
 import com.example.baocaocuoiky.data.local.LocalMediaStore
 import com.example.baocaocuoiky.data.model.Post
 import com.example.baocaocuoiky.data.model.PostStatus
 
 class PostRepository {
+
+    val syncVersion: LiveData<Long> = AppDataStore.changeVersion
 
     fun getAllPosts(): List<Post> {
         return AppDataStore.posts.toList()
