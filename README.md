@@ -12,7 +12,7 @@
 
 Bản audit này không sử dụng Firebase Authentication, Cloud Firestore hoặc Firebase Storage. Đăng nhập, đăng ký, hồ sơ, bài đăng, yêu cầu, yêu thích, điểm Sống Xanh và quyền Admin hoạt động từ dữ liệu cục bộ, không cần kết nối mạng.
 
-AppDataStore lưu snapshot vào SharedPreferences riêng của ứng dụng:
+AppDataStore lưu snapshot vào SQLite riêng của ứng dụng (SQLiteOpenHelper):
 - Hồ sơ, vai trò, trạng thái khóa và điểm thưởng.
 - Mật khẩu PBKDF2-HMAC-SHA1 với salt ngẫu nhiên.
 - Bài đăng, yêu cầu trao đổi, danh mục và yêu thích.

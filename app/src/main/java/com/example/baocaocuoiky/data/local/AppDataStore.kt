@@ -2,7 +2,6 @@ package com.example.baocaocuoiky.data.local
 
 import com.example.baocaocuoiky.data.model.*
 import android.content.Context
-import android.content.SharedPreferences
 import android.util.Log
 import org.json.JSONArray
 import org.json.JSONObject
@@ -19,33 +18,36 @@ data class CategoryItem(
 
 object AppDataStore {
     private const val TAG = "AppDataStore"
-    private const val PREF_NAME = "campus_share_local_database"
-    private const val STATE_KEY = "state_v1"
-    private const val BACKUP_KEY = "state_backup_v1"
-    @Volatile private var preferences: SharedPreferences? = null
+    @Volatile private var localDatabase: LocalDatabase? = null
+    private var lastKnownGoodSnapshot: String? = null
     private val encodedPasswords = mutableMapOf<String, String>()
 
     @Synchronized
     fun initialize(context: Context) {
-        if (preferences != null) return
-        val store = context.applicationContext.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
-        preferences = store
-        val candidates = listOfNotNull(store.getString(STATE_KEY, null), store.getString(BACKUP_KEY, null))
+        if (localDatabase != null) return
+        val database = LocalDatabase(context.applicationContext)
+        localDatabase = database
+        val candidates = database.loadSnapshots()
         var restored = false
         for (candidate in candidates) {
             try {
-                restoreState(JSONObject(candidate)); restored = true; break
+                restoreState(JSONObject(candidate))
+                lastKnownGoodSnapshot = candidate
+                restored = true
+                break
             } catch (error: Exception) {
-                Log.w(TAG, "Không thể đọc bản lưu cục bộ; thử bản sao lưu: ${error.message}")
+                Log.w(TAG, "Không thể đọc snapshot Local; thử bản sao lưu: ${error.message}")
             }
         }
-        if (!restored && candidates.isNotEmpty()) Log.e(TAG, "Dữ liệu chính và bản sao lưu không hợp lệ; khởi tạo dữ liệu mẫu.")
+        if (!restored && candidates.isNotEmpty()) {
+            Log.e(TAG, "Snapshot Local và bản sao lưu không hợp lệ; khởi tạo dữ liệu mẫu.")
+        }
         persist()
     }
 
     @Synchronized
     fun persist(): Boolean {
-        val store = preferences ?: return true
+        val store = localDatabase ?: return true
         return try {
             val root = JSONObject()
                 .put("schemaVersion", 1)
@@ -60,11 +62,10 @@ object AppDataStore {
                 .put("requests", JSONArray().apply { requests.forEach { put(requestToJson(it)) } })
                 .put("categories", JSONArray().apply { categories.forEach { put(categoryToJson(it)) } })
                 .put("favorites", JSONObject().apply { favoritesByUser.forEach { (id, ids) -> put(id, JSONArray(ids.toList())) } })
-            val previous = store.getString(STATE_KEY, null)
-            val editor = store.edit().putString(STATE_KEY, root.toString())
-            if (!previous.isNullOrBlank() && previous != root.toString()) editor.putString(BACKUP_KEY, previous)
-            val saved = editor.commit()
-            if (!saved) Log.e(TAG, "Không thể ghi dữ liệu CampusShare vào bộ nhớ trong.")
+            val snapshot = root.toString()
+            val saved = store.saveSnapshot(snapshot, lastKnownGoodSnapshot)
+            if (saved) lastKnownGoodSnapshot = snapshot
+            else Log.e(TAG, "Không thể ghi dữ liệu CampusShare vào SQLite.")
             saved
         } catch (error: Exception) {
             Log.e(TAG, "Lỗi khi lưu dữ liệu cục bộ.", error); false
