@@ -54,13 +54,14 @@ object LocalMediaStore {
             val extension = MimeTypeMap.getSingleton().getExtensionFromMimeType(mimeType) ?: "jpg"
             val directory = File(context.filesDir, "media/$folder")
             if (!directory.exists() && !directory.mkdirs()) return null
-            destination = File(directory, "${prefix}_${UUID.randomUUID()}.$extension")
+            val outputFile = File(directory, "${prefix}_${UUID.randomUUID()}.$extension")
+            destination = outputFile
             val input = if (source.scheme == "file") {
                 source.path?.let { FileInputStream(File(it)) }
             } else context.contentResolver.openInputStream(source)
             if (input == null) return null
             input.use { inputStream ->
-                FileOutputStream(destination).use { output ->
+                FileOutputStream(outputFile).use { output ->
                     val buffer = ByteArray(8192)
                     var total = 0L
                     while (true) {
@@ -73,7 +74,7 @@ object LocalMediaStore {
                     output.flush()
                 }
             }
-            Uri.fromFile(destination)
+            Uri.fromFile(outputFile)
         } catch (error: Exception) {
             destination?.delete()
             Log.w(TAG, "Không thể sao chép ảnh vào bộ nhớ riêng: ${error.message}")
