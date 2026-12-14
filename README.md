@@ -1,78 +1,95 @@
-# CampusShare — Ứng dụng Trao đổi và Cho tặng Đồ dùng Sinh viên
+# CampusShare — Ứng dụng trao đổi và cho tặng đồ dùng sinh viên
 
-Ứng dụng di động **Native Android (Kotlin + XML)** thuộc đồ án cuối kỳ học phần **Lập trình trên Thiết bị Di động (126LTTD01)** — Khoa Công nghệ Số, Trường Đại học Sư phạm Kỹ thuật – Đại học Đà Nẵng.
+Ứng dụng Android Native (Kotlin + XML + View Binding) thuộc đồ án cuối kỳ học phần Lập trình trên Thiết bị Di động (126LTTD01), Khoa Công nghệ Số, Trường Đại học Sư phạm Kỹ thuật – Đại học Đà Nẵng.
 
-- **Giảng viên hướng dẫn:** ThS. Đỗ Phú Huy
-- **Nhóm thực hiện:** Nhóm 10
-  - **Nguyễn Tấn Thắng** (Nhóm trưởng) — MSV: `2415141122119` — Chi tiết bài đăng, Yêu thích, Yêu cầu nhận/duyệt đồ, Liên hệ Zalo, Kiểm thử JUnit
-  - **Nguyễn Vương Trọng** — MSV: `2415053122143` — Trang chủ, Tìm kiếm & Lọc 5 tiêu chí, Đăng tin, Chỉnh sửa tin, Bài đăng của tôi
-  - **Dương Phước Quang** — MSV: `2415053122131` — Tầng Data (`SessionRepository`, `AppDataStore`, `SessionManager`, `ProfileLocalStore`), Xác thực, Hồ sơ cá nhân, Quản trị Admin
+- Nhóm thực hiện: Nhóm 10.
+- Data/Auth, lưu trữ Local, Session, Profile và Admin: Dương Phước Quang.
+- Kiến trúc: MVVM + Repository Pattern.
+- Công nghệ: Kotlin, XML, View Binding, Material Design 3, AndroidX Lifecycle, Glide.
+- minSdk 24, compileSdk 37, targetSdk 37; JDK 21.
 
----
+## 1. Chế độ Local-only
 
-## 1. Kiến trúc & Công nghệ
+Bản audit này không sử dụng Firebase Authentication, Cloud Firestore hoặc Firebase Storage. Đăng nhập, đăng ký, hồ sơ, bài đăng, yêu cầu, yêu thích, điểm Sống Xanh và quyền Admin hoạt động từ dữ liệu cục bộ, không cần kết nối mạng.
 
-- **Nền tảng:** Android (`minSdk = 24`, `compileSdk = 37`, `targetSdk = 37`), Kotlin, Java 11, Gradle Kotlin DSL.
-- **Kiến trúc:** **MVVM (Model – View – ViewModel) + Repository Pattern** với luồng dữ liệu một chiều:
-  `UI (Activity / Fragment / Adapter) → ViewModel (LiveData) → Repository → Local Data Source`
-- **Giao diện:** Material Design 3, XML Layout, **View Binding 100%** (không sử dụng `findViewById`), Glide 4.16.0.
-- **Lưu trữ dữ liệu & Đồng bộ nhiều thiết bị (Phương án B):** Tích hợp **Firebase Authentication + Cloud Firestore (bật Offline Persistence + Realtime Sync) + Firebase Storage** (`data/remote/`), đồng thời giữ fallback cục bộ (`AppDataStore` + `SharedPreferences`) để ứng dụng vẫn build và chạy mượt ngay cả khi chưa gắn `app/google-services.json`. Kèm bộ Security Rules (`docs/firebase/firestore.rules`, `docs/firebase/storage.rules`, `docs/firebase/FIREBASE_SETUP.md`) và lược đồ SQL tham chiếu (`docs/database/schema.sql`, `docs/database/seed.sql`).
-- **Gói mã nguồn chính (`com.example.baocaocuoiky`):**
-  - `data/model`: `User`, `Post` (`PostType`, `PostStatus`), `ExchangeRequest` (`RequestStatus`, `ContactInfo`)
-  - `data/local`: `AppDataStore`, `SessionManager`, `ProfileLocalStore`
-  - `data/remote`: `FirebaseSyncManager`, `FirebaseAuthService`, `FirebaseStorageService`
-  - `data/repository`: `SessionRepository`, `UserRepository`, `PostRepository`, `RequestRepository`
-  - `ui/auth`: `LoginActivity`, `RegisterActivity`, `ForgotPasswordActivity` (+ ViewModels)
-  - `ui/home`: `HomeFragment`, `SearchFragment`, `CreatePostActivity`, `EditPostActivity`, `MyPostsActivity` (+ ViewModels & Adapters)
-  - `ui/detail`: `PostDetailActivity`, `FavoritesFragment`, `RequestsActivity`, `PostRequestsActivity`, `ContactBottomSheet` (+ ViewModels & Adapters)
-  - `ui/profile`: `ProfileFragment`, `EditProfileActivity` (+ ViewModels)
-  - `ui/admin`: `AdminDashboardActivity`, `AdminPostDetailActivity` (+ ViewModels & Adapters)
+AppDataStore lưu snapshot vào SharedPreferences riêng của ứng dụng:
+- Hồ sơ, vai trò, trạng thái khóa và điểm thưởng.
+- Mật khẩu PBKDF2-HMAC-SHA1 với salt ngẫu nhiên.
+- Bài đăng, yêu cầu trao đổi, danh mục và yêu thích.
+- Bản sao lưu snapshot trước đó để phục hồi khi dữ liệu chính không đọc được.
 
----
+Ảnh người dùng chọn được sao chép vào `filesDir/media/` để không phụ thuộc quyền URI tạm thời của Photo Picker.
 
-## 2. Hướng dẫn Cài đặt & Chạy ứng dụng
+## 2. Cách chạy
 
-### Yêu cầu môi trường
-- **Android Studio** (bản mới nhất hỗ trợ AGP 9.x & Gradle 9.x)
-- **JDK 21** (khuyến nghị chọn **Embedded JDK 21** trong *Settings → Build, Execution, Deployment → Build Tools → Gradle*)
-- **Android SDK Platform 37** và máy ảo Emulator API 26 trở lên (khuyến nghị API 35/36) hoặc điện thoại Android thật.
+1. Clone nhánh audit:
+   ```bash
+   git clone -b audit/campusshare-ci-20261215 https://github.com/dpquang-minton27/CampusShare.git
+   ```
+2. Mở thư mục chứa `settings.gradle.kts` trong Android Studio.
+3. Chọn JDK 21 và cài Android SDK Platform 37.
+4. Sync Gradle, chọn emulator/thiết bị Android và chạy cấu hình `app`.
 
-### Các bước chạy trên Android Studio
-1. Giải nén thư mục mã nguồn (hoặc `git clone -b merge-baocaocuoiky https://github.com/dpquang-minton27/CampusShare.git`).
-2. Mở Android Studio → chọn **File → Open** → chọn thư mục dự án chứa tệp `settings.gradle.kts`.
-3. *(Tùy chọn để bật đồng bộ Firebase nhiều thiết bị)* Chép tệp `google-services.json` từ Firebase Console vào `app/google-services.json` theo hướng dẫn tại `docs/firebase/FIREBASE_SETUP.md`.
-4. Chờ **Gradle Sync** hoàn tất, chọn máy ảo Emulator (hoặc thiết bị Android qua USB Debugging) và nhấn **Run ▶**.
+Không cần `google-services.json`, Firebase Console, API key hoặc tài khoản cloud.
 
-### Các lệnh Gradle (Windows PowerShell)
+## 3. Tài khoản demo
+
+| Vai trò | Email | Mật khẩu |
+|---|---|---|
+| Sinh viên u1 | `2415141122119@sv.ute.udn.vn` | `123456` |
+| Sinh viên u2 | `minhthuk25@sv.ute.udn.vn` | `123456` |
+| Sinh viên u3 | `trananhk24@sv.ute.udn.vn` | `123456` |
+| Sinh viên bị khóa | `2315053122045@sv.ute.udn.vn` | `123456` |
+| Admin | `admin@ute.udn.vn` | `admin123` |
+
+Đây là tài khoản demo local trong source. Lần chạy đầu tiên ứng dụng tạo dữ liệu mẫu và ghi vào bộ nhớ riêng; các thay đổi sau đó được giữ lại sau khi đóng/mở app hoặc khởi động lại thiết bị.
+
+## 4. Build và kiểm thử
+
+Windows PowerShell:
 ```powershell
-# Biên dịch APK Debug và chạy toàn bộ 21 ca kiểm thử đơn vị nghiệp vụ JUnit 4
-.\gradlew.bat :app:assembleDebug :app:testDebugUnitTest
-
-# Đóng gói tệp Android App Bundle (.aab) bản Debug
+.\gradlew.bat :app:assembleDebug
+.\gradlew.bat :app:testDebugUnitTest
+.\gradlew.bat :app:lintDebug
 .\gradlew.bat :app:bundleDebug
 ```
-- APK đầu ra: `app/build/outputs/apk/debug/app-debug.apk`
-- AAB đầu ra: `app/build/outputs/bundle/debug/app-debug.aab` (để xuất bản Release có ký số, dùng **Build → Generate Signed App Bundle / APK...** trong Android Studio).
 
----
+Đầu ra:
+- APK: `app/build/outputs/apk/debug/app-debug.apk`
+- AAB: `app/build/outputs/bundle/debug/app-debug.aab`
+- Unit Test: `app/build/reports/tests/testDebugUnitTest/`
+- Lint: `app/build/reports/lint-results-debug.html`
 
-## 3. Tài khoản Demo tích hợp sẵn (Student & Admin)
+GitHub Actions trên nhánh audit chạy build APK, Unit Test, Lint và AAB. Chỉ ghi PASS khi workflow của đúng commit phát hành hoàn tất thành công.
 
-| Vai trò | Email đăng nhập | Mật khẩu | Ghi chú kiểm thử |
-| :--- | :--- | :--- | :--- |
-| **Sinh viên (`u1`)** | `2415141122119@sv.ute.udn.vn` | `123456` | Nguyễn Tấn Thắng (130đ), có sẵn bài `p4` đang có 2 yêu cầu chờ duyệt |
-| **Sinh viên (`u2`)** | `minhthuk25@sv.ute.udn.vn` | `123456` | Minh Thư (85đ), kiểm thử tách biệt Yêu thích theo tài khoản |
-| **Sinh viên (`u3`)** | `trananhk24@sv.ute.udn.vn` | `123456` | Trần Anh (120đ), đã gửi yêu cầu nhận đồ tới bài `p4` |
-| **SV bị khóa (`u_locked`)** | `2315053122045@sv.ute.udn.vn` | `123456` | Lê Văn Hoàng (`isLocked = true`), kiểm thử chặn đăng nhập & mở khóa |
-| **Quản trị viên (`admin1`)** | `admin@ute.udn.vn` | `admin123` | Phòng CTSV: duyệt bài chờ duyệt (`p_pending_1`), gỡ bài, khóa/mở khóa SV |
+## 5. Kiểm thử thủ công
 
----
+1. Đăng nhập đúng/sai mật khẩu; tài khoản bị khóa không được vào.
+2. Đăng ký tài khoản; chặn email/MSSV trùng; đăng xuất và đăng nhập lại.
+3. Force-stop và xác nhận phiên được khôi phục.
+4. Sửa hồ sơ, chọn avatar, khởi động lại và kiểm tra ảnh còn hiển thị.
+5. Tạo/sửa/ẩn/khôi phục/xóa bài; điểm +10 không cộng trùng.
+6. Gửi/hủy/từ chối/chấp nhận yêu cầu; chỉ một yêu cầu được chấp nhận; điểm +20 chỉ cộng một lần.
+7. Yêu thích được tách biệt theo tài khoản.
+8. Admin duyệt bài, ẩn/hiện bài, xóa bài và khóa/mở khóa sinh viên.
+9. Bật chế độ máy bay và chạy lại các luồng Local chính.
+10. Khởi động lại thiết bị và xác nhận dữ liệu vẫn còn.
 
-## 4. Kiểm thử tự động (Unit Test)
-Bộ kiểm thử trong `app/src/test/java/com/example/baocaocuoiky/CampusShareMvvmUnitTest.kt` gồm **21 ca JUnit 4** (tổng 22 ca nếu tính cả `ExampleUnitTest`) bao phủ:
-- Bộ lọc tìm kiếm 5 tiêu chí (từ khóa không dấu, danh mục, loại tin, độ mới `>= %`, trạng thái không rò rỉ `PENDING`/`HIDDEN`).
-- Lưu đủ trường khi sửa bài, bảo vệ trường bất biến (`ownerId`, `postStatus`, `requestCount`, `createdAt`), chặn xóa bài đã hoàn tất (`TAKEN`/`EXCHANGED`).
-- Ẩn/hiện bài đăng: giữ nguyên trạng thái `PENDING` khi khôi phục, chặn chủ bài tự mở lại bài bị Admin ẩn (`hiddenBy == "ADMIN"`).
-- Tách biệt danh sách Yêu thích theo `userId` và kiểm tra bài tồn tại trước khi lưu yêu thích.
-- Phê duyệt yêu cầu trả về `Boolean`, cộng `+20 Điểm Sống Xanh` đúng 1 lần, giới hạn lời nhắn `1..200` ký tự, phân quyền xem liên hệ chỉ cho 2 bên giao dịch `ACCEPTED`.
-- Khôi phục phiên chặt chẽ (`SessionRepository.resolveSession`), tạo bài + cộng `+10` điểm nguyên tử chống trùng `postId`, và chặn sinh viên thường gọi thao tác Admin.
+## 6. Giới hạn
+
+- Không đồng bộ giữa nhiều thiết bị.
+- Không có Firebase Authentication, Firestore hoặc Cloud Storage.
+- Ảnh URL HTTPS từ dữ liệu mẫu có thể không tải khi ngoại tuyến; ảnh người dùng mới chọn được lưu cục bộ.
+- SharedPreferences phù hợp quy mô đồ án/demo offline, không thay thế backend hoặc CSDL production nhiều người dùng.
+- Mật khẩu được băm, nhưng dữ liệu hồ sơ khác vẫn nằm trong sandbox riêng của ứng dụng; đây không phải mã hóa toàn bộ CSDL.
+- Gỡ cài đặt hoặc xóa dữ liệu ứng dụng sẽ xóa dữ liệu Local.
+
+## 7. Checklist trước khi nộp
+
+- [ ] Chốt nhánh/commit phát hành với nhóm.
+- [ ] Gradle Sync thành công với JDK 21 và SDK 37.
+- [ ] assembleDebug, testDebugUnitTest, lintDebug và bundleDebug đều thành công.
+- [ ] Cài APK và kiểm tra 10 luồng thủ công ở mục 5.
+- [ ] Lưu log và APK/AAB từ đúng commit.
+- [ ] Cập nhật báo cáo theo kết quả mới; không dùng số PASS cũ nếu chưa chạy lại.
+- [ ] ZIP source không chứa local.properties, .gradle, build, keystore hoặc secrets.
