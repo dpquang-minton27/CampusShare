@@ -6,7 +6,7 @@
 - Data/Auth, lưu trữ Local, Session, Profile và Admin: Dương Phước Quang.
 - Kiến trúc: MVVM + Repository Pattern.
 - Công nghệ: Kotlin, XML, View Binding, Material Design 3, AndroidX Lifecycle, Glide.
-- minSdk 24, compileSdk 37, targetSdk 37; JDK 21.
+- minSdk 24, compileSdk 36, targetSdk 36; JDK 21.
 
 ## 1. Chế độ Local-only
 
@@ -27,7 +27,7 @@ AppDataStore lưu snapshot vào SharedPreferences riêng của ứng dụng:
    git clone -b audit/campusshare-ci-20261215 https://github.com/dpquang-minton27/CampusShare.git
    ```
 2. Mở thư mục chứa `settings.gradle.kts` trong Android Studio.
-3. Chọn JDK 21 và cài Android SDK Platform 37.
+3. Chọn JDK 21 và cài Android SDK Platform 36.
 4. Sync Gradle, chọn emulator/thiết bị Android và chạy cấu hình `app`.
 
 Không cần `google-services.json`, Firebase Console, API key hoặc tài khoản cloud.
@@ -87,7 +87,7 @@ GitHub Actions trên nhánh audit chạy build APK, Unit Test, Lint và AAB. Ch�
 ## 7. Checklist trước khi nộp
 
 - [ ] Chốt nhánh/commit phát hành với nhóm.
-- [ ] Gradle Sync thành công với JDK 21 và SDK 37.
+- [ ] Gradle Sync thành công với JDK 21 và SDK 36.
 - [ ] assembleDebug, testDebugUnitTest, lintDebug và bundleDebug đều thành công.
 - [ ] Cài APK và kiểm tra 10 luồng thủ công ở mục 5.
 - [ ] Lưu log và APK/AAB từ đúng commit.
