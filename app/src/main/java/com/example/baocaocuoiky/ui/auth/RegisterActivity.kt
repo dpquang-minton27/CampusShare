@@ -23,7 +23,17 @@ class RegisterActivity : AppCompatActivity() {
             view.setPadding(0, statusBarInsets.top, 0, 0)
             insets
         }
+        viewModel.isLoading.observe(this) { loading ->
 
+            binding.btnRegister.isEnabled = !loading
+
+            binding.btnRegister.text =
+                if (loading) {
+                    "Đang đăng ký..."
+                } else {
+                    "Đăng ký"
+                }
+        }
         viewModel.registerResult.observe(this) { result ->
             when (result) {
                 is RegisterResult.Success -> {

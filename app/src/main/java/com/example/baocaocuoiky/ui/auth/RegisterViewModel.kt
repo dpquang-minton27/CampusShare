@@ -17,7 +17,9 @@ class RegisterViewModel(
     
     private val _registerResult = MutableLiveData<RegisterResult>()
     val registerResult: LiveData<RegisterResult> = _registerResult
-    
+    private val _isLoading = MutableLiveData(false)
+
+    val isLoading: LiveData<Boolean> = _isLoading
     fun register(
         fullName: String,
         studentId: String,
@@ -26,6 +28,9 @@ class RegisterViewModel(
         password: String,
         confirmPassword: String
     ) {
+        if (_isLoading.value == true) {
+            return
+        }
         // Validation
         if (fullName.trim().isEmpty()) {
             _registerResult.value = RegisterResult.Error("fullName", "Vui lòng nhập họ và tên")
@@ -41,12 +46,28 @@ class RegisterViewModel(
             _registerResult.value = RegisterResult.Error("email", "Vui lòng dùng email sinh viên (@sv.ute.udn.vn)")
             return
         }
-        
-        if (userRepository.findUserByStudentIdOrEmail(emailLower) != null ||
-            userRepository.findUserByStudentIdOrEmail(studentId.trim()) != null) {
-            _registerResult.value = RegisterResult.Error("email", "Tài khoản hoặc MSSV này đã được đăng ký")
-            return
+
+
+        if (!userRepository.isFirebaseAuthEnabled()) {
+
+            if (
+                userRepository.findUserByStudentIdOrEmail(
+                    emailLower
+                ) != null ||
+                userRepository.findUserByStudentIdOrEmail(
+                    studentId.trim()
+                ) != null
+            ) {
+                _registerResult.value =
+                    RegisterResult.Error(
+                        "email",
+                        "Tài khoản hoặc MSSV đã được đăng ký"
+                    )
+
+                return
+            }
         }
+
         
         if (phone.trim().length < 9) {
             _registerResult.value = RegisterResult.Error("phone", "Vui lòng nhập số điện thoại hợp lệ")
@@ -64,7 +85,11 @@ class RegisterViewModel(
         // Create user
         val prefix = if (studentId.length >= 2) studentId.take(2) else "24"
         val newUser = User(
-            userId = "u_${System.currentTimeMillis()}",
+            userId = if (userRepository.isFirebaseAuthEnabled()) {
+                ""
+            } else {
+                "u_${java.util.UUID.randomUUID()}"
+            },
             fullName = fullName.trim(),
             studentId = studentId.trim(),
             className = "${prefix}KTPM01",
@@ -74,15 +99,30 @@ class RegisterViewModel(
             greenPoints = 50,
             role = "STUDENT"
         )
-        
-        val registered = userRepository.register(newUser, password)
-        if (registered) {
-            _registerResult.value = RegisterResult.Success
-        } else {
-            _registerResult.value = RegisterResult.Error(
-                "email",
-                "Không thể đăng ký tài khoản. Email có thể đã tồn tại."
-            )
+
+
+        _isLoading.value = true
+
+        userRepository.registerWithFirebase(
+            newUser,
+            password
+        ) { success, error ->
+
+            _isLoading.postValue(false)
+
+            if (success) {
+                _registerResult.postValue(
+                    RegisterResult.Success
+                )
+            } else {
+                _registerResult.postValue(
+                    RegisterResult.Error(
+                        "email",
+                        error ?: "Không thể đăng ký tài khoản"
+                    )
+                )
+            }
         }
+
     }
 }

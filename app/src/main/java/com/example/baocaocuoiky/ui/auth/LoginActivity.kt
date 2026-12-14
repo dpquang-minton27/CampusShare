@@ -6,6 +6,8 @@ import android.text.InputType
 import android.widget.Toast
 import androidx.activity.viewModels
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import com.example.baocaocuoiky.MainActivity
 import com.example.baocaocuoiky.R
 import com.example.baocaocuoiky.data.model.User
@@ -19,13 +21,14 @@ class LoginActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val restoredUser = viewModel.checkExistingSession()
-        if (restoredUser != null) {
-            routeByRole(restoredUser)
-            return
-        }
         binding = ActivityLoginBinding.inflate(layoutInflater)
         setContentView(binding.root)
+
+        ViewCompat.setOnApplyWindowInsetsListener(binding.root) { view, insets ->
+            val statusBarInsets = insets.getInsets(WindowInsetsCompat.Type.statusBars())
+            view.setPadding(0, statusBarInsets.top, 0, 0)
+            insets
+        }
 
         // Observe login result
         viewModel.loginResult.observe(this) { result ->
@@ -59,23 +62,35 @@ class LoginActivity : AppCompatActivity() {
             }
             binding.edtPassword.setSelection(binding.edtPassword.text.length)
         }
+
         // Xử lý nút đăng nhập
         binding.btnLogin.setOnClickListener {
             val email = binding.edtEmail.text.toString()
             val password = binding.edtPassword.text.toString()
             viewModel.login(email, password)
         }
+
+        binding.btnGoogle.setOnClickListener {
+            Toast.makeText(this, "Tính năng đăng nhập với Google đang được phát triển!", Toast.LENGTH_SHORT).show()
+        }
+
         binding.tvGoRegister.setOnClickListener {
             startActivity(Intent(this, RegisterActivity::class.java))
         }
+
         binding.tvForgotPassword.setOnClickListener {
             startActivity(Intent(this, ForgotPasswordActivity::class.java))
         }
+
+        viewModel.checkExistingSessionAsync()
     }
 
     private fun routeByRole(user: User) {
-        val target = if (user.role == "ADMIN") AdminDashboardActivity::class.java
-            else MainActivity::class.java
+        val target = if (user.role == "ADMIN") {
+            AdminDashboardActivity::class.java
+        } else {
+            MainActivity::class.java
+        }
         startActivity(Intent(this, target).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
         })

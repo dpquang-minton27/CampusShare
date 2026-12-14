@@ -43,7 +43,47 @@ class LoginViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+
+    fun checkExistingSessionAsync() {
+
+        _isLoading.value = true
+
+        sessionRepository.restoreSessionAsync { result ->
+
+            _isLoading.postValue(false)
+
+            when (result) {
+
+                is SessionRestoreResult.Active -> {
+
+                    _restoredUser.postValue(result.user)
+
+                    _loginResult.postValue(
+                        LoginResult.Success(result.user)
+                    )
+                }
+
+                is SessionRestoreResult.Locked -> {
+
+                    _loginResult.postValue(
+                        LoginResult.AccountLocked(
+                            result.userName
+                        )
+                    )
+                }
+
+                SessionRestoreResult.None -> {
+
+                    _restoredUser.postValue(null)
+                }
+            }
+        }
+    }
+
     fun login(email: String, password: String) {
+        if (_isLoading.value == true) {
+            return
+        }
         if (email.isBlank()) {
             _loginResult.value = LoginResult.Error("Vui lòng nhập email!")
             return
@@ -65,7 +105,8 @@ class LoginViewModel(application: Application) : AndroidViewModel(application) {
                     _loginResult.postValue(LoginResult.Success(restored))
                 }
             } else {
-                _loginResult.postValue(LoginResult.Error("Email hoặc mật khẩu chưa đúng!"))
+                _loginResult.postValue(LoginResult.Error("Không thể đăng nhập. Vui lòng kiểm tra tài khoản, " +
+                        "hồ sơ Firebase và kết nối mạng."))
             }
         }
     }

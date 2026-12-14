@@ -18,7 +18,9 @@ import com.google.firebase.firestore.ListenerRegistration
 import com.google.firebase.firestore.PersistentCacheSettings
 import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.SetOptions
-
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.Source
 /**
  * Phương án B: Đồng bộ dữ liệu nhiều thiết bị qua Cloud Firestore (kèm Offline Persistence).
  *
@@ -45,141 +47,264 @@ object FirebaseSyncManager {
 
     private var firestore: FirebaseFirestore? = null
     private val listeners = mutableListOf<ListenerRegistration>()
+    private var authStateListener: FirebaseAuth.AuthStateListener? = null
+    private var activeUid: String? = null
 
     private val _syncVersion = MutableLiveData(0L)
     val syncVersion: LiveData<Long> = _syncVersion
 
     fun init(context: Context) {
         try {
-            val existing = FirebaseApp.getApps(context)
-            val app = if (existing.isNotEmpty()) {
-                existing.first()
-            } else {
-                FirebaseApp.initializeApp(context)
-            }
+            val app = FirebaseApp.getApps(context)
+                .firstOrNull()
+                ?: FirebaseApp.initializeApp(context)
+
             if (app == null) {
                 isFirebaseActive = false
-                Log.i(TAG, "Firebase chưa được cấu hình (chưa có google-services.json). Chạy chế độ local.")
+
+                Log.i(TAG, "Chạy chế độ Local Demo")
                 return
             }
 
             val db = FirebaseFirestore.getInstance(app)
+
             val settings = FirebaseFirestoreSettings.Builder()
-                .setLocalCacheSettings(PersistentCacheSettings.newBuilder().build())
+                .setLocalCacheSettings(
+                    PersistentCacheSettings.newBuilder().build()
+                )
                 .build()
+
             db.firestoreSettings = settings
 
             firestore = db
             isFirebaseActive = true
-            seedIfEmpty(db)
-            attachRealtimeListeners(db)
-            Log.i(TAG, "Cloud Firestore đã sẵn sàng (Offline Persistence + Realtime Sync).")
-        } catch (e: Throwable) {
+
+            AppDataStore.clearFirebaseCache()
+
+            val auth = FirebaseAuth.getInstance(app)
+
+            authStateListener?.let {
+                auth.removeAuthStateListener(it)
+            }
+
+            authStateListener =
+                FirebaseAuth.AuthStateListener { firebaseAuth ->
+
+                    val uid = firebaseAuth.currentUser?.uid
+
+                    if (uid != activeUid) {
+                        detachRealtimeListeners()
+
+                        AppDataStore.clearFirebaseCache()
+
+                        activeUid = uid
+
+                        if (uid != null) {
+                            attachRealtimeListeners(db)
+                        }
+
+                        bumpSyncVersion()
+                    }
+                }
+
+            auth.addAuthStateListener(
+                requireNotNull(authStateListener)
+            )
+
+            Log.i(
+                TAG,
+                "Cloud Firestore đã sẵn sàng"
+            )
+
+        } catch (e: Exception) {
             isFirebaseActive = false
             firestore = null
-            Log.w(TAG, "Không thể khởi tạo Firebase, chuyển sang chế độ local: ${e.message}")
+
+            Log.e(TAG, "Khởi tạo Firestore thất bại", e)
         }
     }
 
+    fun detachRealtimeListeners() {
+        listeners.forEach { listener ->
+            listener.remove()
+        }
+
+        listeners.clear()
+    }
     private fun bumpSyncVersion() {
         val next = (_syncVersion.value ?: 0L) + 1L
         _syncVersion.postValue(next)
     }
 
-    private fun seedIfEmpty(db: FirebaseFirestore) {
-        db.collection(COL_CATEGORIES).limit(1).get()
-            .addOnSuccessListener { snapshot ->
-                if (!snapshot.isEmpty) return@addOnSuccessListener
-                val batch = db.batch()
-                AppDataStore.categories.forEach { cat ->
-                    batch.set(
-                        db.collection(COL_CATEGORIES).document(cat.id),
-                        mapOf(
-                            "categoryId" to cat.id,
-                            "name" to cat.name,
-                            "description" to cat.description,
-                            "isActive" to true
-                        ),
-                        SetOptions.merge()
-                    )
+
+    private fun documentToUser(
+        doc: DocumentSnapshot
+    ): User? {
+
+        if (!doc.exists()) return null
+
+        val email = doc.getString("email")
+            ?: return null
+
+        val storedUid = doc.getString("userId")
+
+        if (storedUid != doc.id) {
+            Log.w(TAG, "User ID không trùng Document ID")
+            return null
+        }
+
+        return User(
+            userId = doc.id,
+            fullName = doc.getString("fullName").orEmpty(),
+            studentId = doc.getString("studentId").orEmpty(),
+            className = doc.getString("className").orEmpty(),
+            email = email,
+            phone = doc.getString("phone").orEmpty(),
+            zaloPhone = doc.getString("zaloPhone").orEmpty(),
+            avatarUrl = doc.getString("avatarUrl").orEmpty(),
+            greenPoints =
+                (doc.getLong("greenPoints") ?: 50L).toInt(),
+            role = doc.getString("role") ?: "STUDENT",
+            isLocked = doc.getBoolean("isLocked") ?: false
+        )
+    }
+
+
+    fun getUserByUid(
+        uid: String,
+        onResult: (User?) -> Unit
+    ) {
+        val db = firestore
+
+        if (db == null || uid.isBlank()) {
+            onResult(null)
+            return
+        }
+
+        db.collection(COL_USERS)
+            .document(uid)
+            .get(Source.SERVER)
+            .addOnSuccessListener { doc ->
+
+                if (FirebaseAuthService.getCurrentUid() != uid) {
+                    onResult(null)
+                    return@addOnSuccessListener
                 }
-                AppDataStore.registeredAccounts.forEach { (user, _) ->
-                    batch.set(
-                        db.collection(COL_USERS).document(user.userId),
-                        userToMap(user),
-                        SetOptions.merge()
-                    )
+
+                val user = documentToUser(doc)
+
+                if (user != null) {
+                    AppDataStore.cacheRemoteUser(user)
                 }
-                AppDataStore.posts.forEach { post ->
-                    batch.set(
-                        db.collection(COL_POSTS).document(post.postId),
-                        postToMap(post),
-                        SetOptions.merge()
-                    )
-                }
-                AppDataStore.requests.forEach { req ->
-                    batch.set(
-                        db.collection(COL_REQUESTS).document(req.requestId),
-                        requestToMap(req),
-                        SetOptions.merge()
-                    )
-                }
-                batch.commit()
-                    .addOnSuccessListener { Log.i(TAG, "Đã nạp dữ liệu mẫu ban đầu lên Cloud Firestore.") }
-                    .addOnFailureListener { e -> Log.w(TAG, "Seed Firestore thất bại: ${e.message}") }
+
+                onResult(user)
+            }
+            .addOnFailureListener { e ->
+                Log.e(TAG, "Không thể tải hồ sơ User", e)
+                onResult(null)
             }
     }
 
+
+    fun createUserProfile(
+        user: User,
+        onComplete: (Boolean, String?) -> Unit
+    ) {
+        val db = firestore
+
+        if (db == null) {
+            onComplete(false, "Firestore chưa sẵn sàng")
+            return
+        }
+
+        val uid = FirebaseAuthService.getCurrentUid()
+
+        if (uid == null || user.userId != uid) {
+            onComplete(false, "User ID không hợp lệ")
+            return
+        }
+
+        val userRef = db.collection(COL_USERS)
+            .document(uid)
+
+        db.runTransaction { transaction ->
+
+            val existing = transaction.get(userRef)
+
+            check(!existing.exists()) {
+                "Hồ sơ đã tồn tại"
+            }
+
+            transaction.set(
+                userRef,
+                userToMap(user)
+            )
+
+            Unit
+
+        }.addOnSuccessListener {
+
+            if (FirebaseAuthService.getCurrentUid() == uid) {
+                AppDataStore.cacheRemoteUser(user)
+            }
+
+            onComplete(true, null)
+
+        }.addOnFailureListener { e ->
+
+            Log.e(TAG, "Không thể tạo hồ sơ User", e)
+
+            onComplete(false, e.message)
+        }
+    }
+
+
+
+
     private fun attachRealtimeListeners(db: FirebaseFirestore) {
+        val uid = FirebaseAuthService.getCurrentUid()
+            ?: return
+
+        detachRealtimeListeners()
+
         listeners.forEach { it.remove() }
         listeners.clear()
 
         listeners += db.collection(COL_CATEGORIES)
             .addSnapshotListener { snap, err ->
-                if (err != null || snap == null || snap.isEmpty) return@addSnapshotListener
+                if (err != null) {
+                    Log.w(TAG, "Categories listener lỗi", err)
+                    return@addSnapshotListener
+                }
+
+                if (snap == null) {
+                    return@addSnapshotListener
+                }
                 val remoteCategories = snap.documents.mapNotNull { doc ->
                     val id = doc.getString("categoryId") ?: doc.id
                     val name = doc.getString("name") ?: return@mapNotNull null
                     val desc = doc.getString("description").orEmpty()
                     CategoryItem(id = id, name = name, description = desc)
                 }
-                if (remoteCategories.isNotEmpty()) {
-                    AppDataStore.replaceCategoriesFromRemote(remoteCategories)
-                    bumpSyncVersion()
-                }
+                AppDataStore.replaceCategoriesFromRemote(remoteCategories)
+                bumpSyncVersion()
             }
 
         listeners += db.collection(COL_USERS)
             .addSnapshotListener { snap, err ->
                 if (err != null || snap == null || snap.isEmpty) return@addSnapshotListener
-                val remoteUsers = snap.documents.mapNotNull { doc ->
-                    val userId = doc.getString("userId") ?: doc.id
-                    val email = doc.getString("email") ?: return@mapNotNull null
-                    User(
-                        userId = userId,
-                        fullName = doc.getString("fullName").orEmpty(),
-                        studentId = doc.getString("studentId").orEmpty(),
-                        className = doc.getString("className").orEmpty(),
-                        email = email,
-                        phone = doc.getString("phone").orEmpty(),
-                        zaloPhone = doc.getString("zaloPhone").orEmpty(),
-                        avatarUrl = doc.getString("avatarUrl").orEmpty(),
-                        greenPoints = (doc.getLong("greenPoints") ?: 50L).toInt(),
-                        role = doc.getString("role") ?: "STUDENT",
-                        isLocked = doc.getBoolean("isLocked") ?: false
-                    )
+                val remoteUsers = snap.documents.mapNotNull {
+                    documentToUser(it)
                 }
-                if (remoteUsers.isNotEmpty()) {
-                    AppDataStore.mergeUsersFromRemote(remoteUsers)
-                    bumpSyncVersion()
-                }
+                AppDataStore.mergeUsersFromRemote(remoteUsers)
+                bumpSyncVersion()
+
             }
 
         listeners += db.collection(COL_POSTS)
             .orderBy("createdAt", Query.Direction.DESCENDING)
             .addSnapshotListener { snap, err ->
                 if (err != null || snap == null) return@addSnapshotListener
-                if (snap.isEmpty && AppDataStore.posts.isNotEmpty()) return@addSnapshotListener
                 val remotePosts = snap.documents.mapNotNull { doc ->
                     val postId = doc.getString("postId") ?: doc.id
                     val title = doc.getString("title") ?: return@mapNotNull null
@@ -246,21 +371,36 @@ object FirebaseSyncManager {
                 bumpSyncVersion()
             }
 
+
         listeners += db.collection(COL_FAVORITES)
+            .document(uid)
             .addSnapshotListener { snap, err ->
-                if (err != null || snap == null) return@addSnapshotListener
-                val remoteFavs = mutableMapOf<String, MutableSet<String>>()
-                snap.documents.forEach { doc ->
-                    val userId = doc.getString("userId") ?: doc.id
-                    val ids = (doc.get("postIds") as? List<*>)
-                        ?.mapNotNull { it as? String }
-                        ?.toMutableSet()
-                        ?: mutableSetOf()
-                    remoteFavs[userId] = ids
+
+                if (FirebaseAuthService.getCurrentUid() != uid) {
+                    return@addSnapshotListener
                 }
-                AppDataStore.replaceFavoritesFromRemote(remoteFavs)
+
+                if (err != null) {
+                    Log.w(TAG, "Favorites listener lỗi", err)
+                    return@addSnapshotListener
+                }
+
+                if (snap == null) {
+                    return@addSnapshotListener
+                }
+
+                val ids = (snap.get("postIds") as? List<*>)
+                    ?.mapNotNull { it as? String }
+                    ?.toMutableSet()
+                    ?: mutableSetOf()
+
+                AppDataStore.replaceFavoritesFromRemote(
+                    mapOf(uid to ids)
+                )
+
                 bumpSyncVersion()
             }
+
     }
 
     fun syncUser(user: User) {

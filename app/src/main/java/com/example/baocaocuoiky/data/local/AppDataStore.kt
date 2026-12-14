@@ -3,7 +3,7 @@ package com.example.baocaocuoiky.data.local
 import com.example.baocaocuoiky.data.model.*
 import com.example.baocaocuoiky.data.remote.FirebaseSyncManager
 import java.util.UUID
-
+import com.example.baocaocuoiky.data.remote.FirebaseAuthService
 // Đặt ngay phía trên dòng: object AppDataStore {
 data class CategoryItem(
     val id: String,
@@ -297,19 +297,48 @@ object AppDataStore {
         )
     )
 
+
     fun login(email: String, password: String): User? {
+
+        if (FirebaseAuthService.isAvailable()) {
+            return null
+        }
+
+        if (password.isBlank()) {
+            return null
+        }
+
         return registeredAccounts.firstOrNull {
-            it.first.email.equals(email.trim(), ignoreCase = true) && it.second == password
+            it.first.email.equals(
+                email.trim(),
+                ignoreCase = true
+            ) &&
+                    it.second == password
         }?.first
     }
 
+
+
     fun register(newUser: User, password: String): Boolean {
-        val exists = registeredAccounts.any { it.first.email.equals(newUser.email, ignoreCase = true) }
+
+        if (FirebaseAuthService.isAvailable()) {
+            return false
+        }
+
+        val exists = registeredAccounts.any {
+            it.first.email.equals(
+                newUser.email,
+                ignoreCase = true
+            )
+        }
+
         if (exists) return false
-        registeredAccounts.add(Pair(newUser, password))
-        FirebaseSyncManager.syncUser(newUser)
+
+        registeredAccounts.add(newUser to password)
+
         return true
     }
+
 
     fun updateUser(updated: User) {
         val index = registeredAccounts.indexOfFirst { it.first.userId == updated.userId }
@@ -706,6 +735,9 @@ object AppDataStore {
     }
 
     fun updatePassword(userId: String, newPassword: String): Boolean {
+        if (FirebaseAuthService.isAvailable()) {
+            return false
+        }
         val idx = registeredAccounts.indexOfFirst { it.first.userId == userId }
         if (idx != -1) {
             val user = registeredAccounts[idx].first
@@ -741,6 +773,40 @@ object AppDataStore {
     }
 
     // ---- Đồng bộ dữ liệu từ Cloud Firestore (Realtime Listeners) ----
+    @Synchronized
+    internal fun clearFirebaseCache() {
+        registeredAccounts.clear()
+        posts.clear()
+        requests.clear()
+        categories.clear()
+        favoritesByUser.clear()
+    }
+
+
+    @Synchronized
+    internal fun cacheRemoteUser(user: User) {
+        val index = registeredAccounts.indexOfFirst {
+            it.first.userId == user.userId
+        }
+
+        if (index >= 0) {
+            registeredAccounts[index] = user to ""
+        } else {
+            registeredAccounts.add(user to "")
+        }
+    }
+
+    @Synchronized
+    internal fun replaceUsersFromRemote(
+        remoteUsers: List<User>
+    ) {
+        registeredAccounts.clear()
+
+        remoteUsers.forEach { user ->
+            registeredAccounts.add(user to "")
+        }
+    }
+
 
     @Synchronized
     internal fun replaceCategoriesFromRemote(remote: List<CategoryItem>) {

@@ -8,7 +8,7 @@ import com.example.baocaocuoiky.data.local.SessionManager
 import com.example.baocaocuoiky.data.model.User
 import com.example.baocaocuoiky.data.remote.FirebaseAuthService
 import com.example.baocaocuoiky.data.remote.FirebaseStorageService
-
+import com.example.baocaocuoiky.data.remote.FirebaseSyncManager
 sealed class SessionRestoreResult {
     data class Active(val user: User) : SessionRestoreResult()
     data class Locked(val userName: String) : SessionRestoreResult()
@@ -19,32 +19,100 @@ class SessionRepository(context: Context) {
 
     private val appContext = context.applicationContext
 
+
     fun restoreSession(): SessionRestoreResult {
-        val savedUser = SessionManager.getCurrentUser(appContext)
+
+        if (FirebaseAuthService.isAvailable()) {
+
+            val uid = FirebaseAuthService.getCurrentUid()
+                ?: return SessionRestoreResult.None
+
+            val user = AppDataStore.registeredAccounts
+                .firstOrNull {
+                    it.first.userId == uid
+                }?.first
+                ?: return SessionRestoreResult.None
+
+            if (user.isLocked) {
+                clearSession()
+                return SessionRestoreResult.Locked(user.fullName)
+            }
+
+            return SessionRestoreResult.Active(user)
+        }
+
+        val savedUser =
+            SessionManager.getCurrentUser(appContext)
+
         val storeUser = savedUser?.let { saved ->
             AppDataStore.registeredAccounts
-                .firstOrNull { it.first.userId == saved.userId }
-                ?.first
+                .firstOrNull {
+                    it.first.userId == saved.userId
+                }?.first
         }
 
-        val result = resolveSession(savedUser, storeUser) { base ->
+        return resolveSession(savedUser, storeUser) { base ->
             ProfileLocalStore.applySaved(appContext, base)
         }
+    }
 
-        when (result) {
-            is SessionRestoreResult.Active -> {
-                AppDataStore.updateUser(result.user)
-                SessionManager.saveUser(appContext, result.user)
-            }
-            is SessionRestoreResult.Locked,
-            SessionRestoreResult.None -> {
-                if (savedUser != null) {
-                    SessionManager.clearSession(appContext)
+
+    fun restoreSessionAsync(
+        onResult: (SessionRestoreResult) -> Unit
+    ) {
+        if (!FirebaseAuthService.isAvailable()) {
+            onResult(restoreSession())
+            return
+        }
+
+        val uid = FirebaseAuthService.getCurrentUid()
+
+        if (uid == null) {
+            SessionManager.clearSession(appContext)
+
+            onResult(SessionRestoreResult.None)
+            return
+        }
+
+        FirebaseSyncManager.getUserByUid(uid) { user ->
+
+            when {
+                user == null -> {
+                    clearSession()
+
+                    onResult(SessionRestoreResult.None)
+                }
+
+                user.isLocked -> {
+                    clearSession()
+
+                    onResult(
+                        SessionRestoreResult.Locked(user.fullName)
+                    )
+                }
+
+                user.role !in setOf("ADMIN", "STUDENT") -> {
+                    clearSession()
+
+                    onResult(SessionRestoreResult.None)
+                }
+
+                else -> {
+                    AppDataStore.cacheRemoteUser(user)
+
+                    SessionManager.saveUser(
+                        appContext,
+                        user
+                    )
+
+                    onResult(
+                        SessionRestoreResult.Active(user)
+                    )
                 }
             }
         }
-        return result
     }
+
 
     fun getCurrentUser(): User? {
         return when (val result = restoreSession()) {
@@ -53,12 +121,43 @@ class SessionRepository(context: Context) {
         }
     }
 
+
     fun saveLoggedInUser(user: User): User {
-        val restored = ProfileLocalStore.applySaved(appContext, user)
+
+        if (FirebaseAuthService.isAvailable()) {
+
+            check(
+                FirebaseAuthService.getCurrentUid() == user.userId
+            ) {
+                "Firebase UID không trùng User ID"
+            }
+
+            AppDataStore.cacheRemoteUser(user)
+
+            SessionManager.saveUser(
+                appContext,
+                user
+            )
+
+            return user
+        }
+
+        val restored =
+            ProfileLocalStore.applySaved(
+                appContext,
+                user
+            )
+
         AppDataStore.updateUser(restored)
-        SessionManager.saveUser(appContext, restored)
+
+        SessionManager.saveUser(
+            appContext,
+            restored
+        )
+
         return restored
     }
+
 
     fun updateProfile(updated: User, pendingAvatarUri: Uri? = null) {
         AppDataStore.updateUser(updated)
@@ -92,10 +191,20 @@ class SessionRepository(context: Context) {
         ProfileLocalStore.saveAvatar(appContext, userId, uri)
     }
 
+
     fun clearSession() {
-        FirebaseAuthService.signOut()
+
+        if (FirebaseAuthService.isAvailable()) {
+            FirebaseSyncManager.detachRealtimeListeners()
+
+            FirebaseAuthService.signOut()
+
+            AppDataStore.clearFirebaseCache()
+        }
+
         SessionManager.clearSession(appContext)
     }
+
 
     companion object {
         /**

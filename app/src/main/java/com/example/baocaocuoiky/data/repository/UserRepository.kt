@@ -1,71 +1,194 @@
+
 package com.example.baocaocuoiky.data.repository
 
 import com.example.baocaocuoiky.data.local.AppDataStore
 import com.example.baocaocuoiky.data.model.User
 import com.example.baocaocuoiky.data.remote.FirebaseAuthService
+import com.example.baocaocuoiky.data.remote.FirebaseSyncManager
 
 class UserRepository {
 
-    fun isFirebaseAuthEnabled(): Boolean = FirebaseAuthService.isAvailable()
+    fun isFirebaseAuthEnabled(): Boolean {
+        return FirebaseAuthService.isAvailable()
+    }
 
-    fun login(email: String, password: String): User? {
+    fun login(
+        email: String,
+        password: String
+    ): User? {
+        if (isFirebaseAuthEnabled()) {
+            return null
+        }
+
         return AppDataStore.login(email, password)
     }
 
-    /**
-     * Đăng nhập kết hợp Firebase Authentication (khi đã gắn google-services.json) và hồ sơ Firestore.
-     * Tự động fallback mượt về AppDataStore nếu chạy offline hoặc chưa bật Firebase.
-     */
-    fun loginWithFirebase(email: String, password: String, onResult: (User?) -> Unit) {
-        if (!FirebaseAuthService.isAvailable()) {
+    fun loginWithFirebase(
+        email: String,
+        password: String,
+        onResult: (User?) -> Unit
+    ) {
+        if (!isFirebaseAuthEnabled()) {
             onResult(login(email, password))
             return
         }
-        FirebaseAuthService.signIn(email, password) { success, _ ->
-            if (success) {
-                val profile = findUserByStudentIdOrEmail(email) ?: login(email, password)
-                onResult(profile)
+
+        FirebaseAuthService.signIn(
+            email,
+            password
+        ) { success, uid ->
+
+            if (!success || uid.isNullOrBlank()) {
+                onResult(null)
             } else {
-                // Fallback cho tài khoản demo seed sẵn chưa tạo trên Firebase Auth Console
-                onResult(login(email, password))
+
+                FirebaseSyncManager.getUserByUid(uid) { user ->
+
+                    if (user == null) {
+                        FirebaseAuthService.signOut()
+                        onResult(null)
+
+                    } else if (
+                        user.isLocked ||
+                        !user.email.equals(
+                            email.trim(),
+                            ignoreCase = true
+                        ) ||
+                        user.role !in setOf("STUDENT", "ADMIN")
+                    ) {
+
+                        FirebaseAuthService.signOut()
+
+                        onResult(
+                            if (user.isLocked) user else null
+                        )
+
+                    } else {
+                        onResult(user)
+                    }
+                }
             }
         }
     }
 
-    fun register(newUser: User, password: String): Boolean {
-        val ok = AppDataStore.register(newUser, password)
-        if (ok && FirebaseAuthService.isAvailable()) {
-            FirebaseAuthService.register(newUser.email, password) { _, _ -> }
+    fun register(
+        newUser: User,
+        password: String
+    ): Boolean {
+        if (isFirebaseAuthEnabled()) {
+            return false
         }
-        return ok
+
+        return AppDataStore.register(newUser, password)
     }
 
-    fun sendPasswordResetEmail(email: String, onComplete: (Boolean, String?) -> Unit) {
-        FirebaseAuthService.sendPasswordResetEmail(email, onComplete)
+    fun registerWithFirebase(
+        newUser: User,
+        password: String,
+        onComplete: (Boolean, String?) -> Unit
+    ) {
+        if (!isFirebaseAuthEnabled()) {
+            val success = register(newUser, password)
+
+            onComplete(
+                success,
+                if (success) null else "Tài khoản đã tồn tại"
+            )
+            return
+        }
+
+        FirebaseAuthService.register(
+            newUser.email,
+            password
+        ) { success, uid ->
+
+            if (!success || uid.isNullOrBlank()) {
+
+                onComplete(
+                    false,
+                    uid ?: "Không thể tạo tài khoản"
+                )
+
+            } else {
+
+                val firebaseUser = newUser.copy(
+                    userId = uid,
+                    role = "STUDENT",
+                    isLocked = false,
+                    greenPoints = 50
+                )
+
+                FirebaseSyncManager.createUserProfile(
+                    firebaseUser
+                ) { created, error ->
+
+                    FirebaseAuthService.signOut()
+
+                    onComplete(
+                        created,
+                        if (created) null
+                        else "Đã tạo Auth nhưng chưa xác nhận " +
+                                "hồ sơ Firestore. ${error.orEmpty()}"
+                    )
+                }
+            }
+        }
     }
-    
+
+    fun sendPasswordResetEmail(
+        email: String,
+        onComplete: (Boolean, String?) -> Unit
+    ) {
+        FirebaseAuthService.sendPasswordResetEmail(
+            email,
+            onComplete
+        )
+    }
+
     fun updateUser(user: User) {
         AppDataStore.updateUser(user)
     }
-    
-    fun updatePassword(userId: String, newPassword: String): Boolean {
-        return AppDataStore.updatePassword(userId, newPassword)
-    }
-    
-    fun findUserByStudentIdOrEmail(input: String): User? {
-        return AppDataStore.findUserByStudentIdOrEmail(input)
-    }
-    
-    fun getUserById(userId: String): User? {
-        return AppDataStore.registeredAccounts
-            .firstOrNull { it.first.userId == userId }?.first
-    }
-    
-    fun getAllUsers(): List<User> {
-        return AppDataStore.registeredAccounts.map { it.first }
+
+    fun updatePassword(
+        userId: String,
+        newPassword: String
+    ): Boolean {
+        if (isFirebaseAuthEnabled()) {
+            return false
+        }
+
+        return AppDataStore.updatePassword(
+            userId,
+            newPassword
+        )
     }
 
-    fun toggleLockUser(userId: String, actingAdminId: String): Boolean? {
-        return AppDataStore.adminToggleLockUser(userId, actingAdminId)
+    fun findUserByStudentIdOrEmail(
+        input: String
+    ): User? {
+        return AppDataStore.findUserByStudentIdOrEmail(input)
+    }
+
+    fun getUserById(userId: String): User? {
+        return AppDataStore.registeredAccounts
+            .firstOrNull {
+                it.first.userId == userId
+            }?.first
+    }
+
+    fun getAllUsers(): List<User> {
+        return AppDataStore.registeredAccounts.map {
+            it.first
+        }
+    }
+
+    fun toggleLockUser(
+        userId: String,
+        actingAdminId: String
+    ): Boolean? {
+        return AppDataStore.adminToggleLockUser(
+            userId,
+            actingAdminId
+        )
     }
 }

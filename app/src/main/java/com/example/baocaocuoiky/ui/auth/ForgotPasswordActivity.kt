@@ -32,6 +32,21 @@ class ForgotPasswordActivity : AppCompatActivity() {
         binding = ActivityForgotPasswordBinding.inflate(layoutInflater)
         setContentView(binding.root)
 
+        if (viewModel.isFirebaseMode()) {
+
+            binding.edtNewPassword.visibility = View.GONE
+
+            binding.edtConfirmPassword.visibility = View.GONE
+
+            binding.edtStudentIdOrEmail.hint =
+                "Nhập email đã đăng ký"
+
+            binding.btnSendOtp.text =
+                "Gửi liên kết đặt lại mật khẩu"
+        }
+        viewModel.isLoading.observe(this) { loading ->
+            binding.btnSendOtp.isEnabled = !loading
+        }
         ViewCompat.setOnApplyWindowInsetsListener(binding.root) { view, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
             val keyboard = insets.getInsets(WindowInsetsCompat.Type.ime())
@@ -97,6 +112,19 @@ class ForgotPasswordActivity : AppCompatActivity() {
                 is ForgotPasswordEvent.Error -> {
                     Toast.makeText(this, event.message, Toast.LENGTH_SHORT).show()
                 }
+
+                ForgotPasswordEvent.ResetEmailSent -> {
+
+                    Toast.makeText(
+                        this,
+                        "Nếu email đã được đăng ký, " +
+                                "hãy kiểm tra hộp thư để đặt lại mật khẩu.",
+                        Toast.LENGTH_LONG
+                    ).show()
+
+                    finish()
+                }
+
             }
             viewModel.clearEvent()
         }

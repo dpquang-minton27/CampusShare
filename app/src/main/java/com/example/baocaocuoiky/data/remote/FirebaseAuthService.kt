@@ -1,81 +1,142 @@
+
 package com.example.baocaocuoiky.data.remote
 
 import android.util.Log
+import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 
-/**
- * Dịch vụ xác thực qua Firebase Authentication (Phương án B).
- * Tự động bỏ qua an toàn khi ứng dụng chạy ở chế độ local/test chưa có google-services.json.
- */
 object FirebaseAuthService {
 
     private const val TAG = "FirebaseAuthService"
 
-    fun isAvailable(): Boolean = FirebaseSyncManager.isFirebaseActive
-
-    fun signIn(email: String, password: String, onComplete: (Boolean, String?) -> Unit) {
-        if (!isAvailable()) {
-            onComplete(false, null)
-            return
-        }
-        try {
-            FirebaseAuth.getInstance()
-                .signInWithEmailAndPassword(email.trim(), password)
-                .addOnSuccessListener { result ->
-                    onComplete(true, result.user?.uid)
-                }
-                .addOnFailureListener { e ->
-                    Log.w(TAG, "FirebaseAuth signIn thất bại: ${e.message}")
-                    onComplete(false, e.message)
-                }
-        } catch (e: Throwable) {
-            onComplete(false, e.message)
+    fun isAvailable(): Boolean {
+        return try {
+            FirebaseApp.getInstance()
+            true
+        } catch (_: IllegalStateException) {
+            false
         }
     }
 
-    fun register(email: String, password: String, onComplete: (Boolean, String?) -> Unit) {
-        if (!isAvailable()) {
-            onComplete(false, null)
-            return
-        }
-        try {
-            FirebaseAuth.getInstance()
-                .createUserWithEmailAndPassword(email.trim(), password)
-                .addOnSuccessListener { result ->
-                    onComplete(true, result.user?.uid)
-                }
-                .addOnFailureListener { e ->
-                    Log.w(TAG, "FirebaseAuth register thất bại: ${e.message}")
-                    onComplete(false, e.message)
-                }
-        } catch (e: Throwable) {
-            onComplete(false, e.message)
-        }
+    fun getCurrentUid(): String? {
+        if (!isAvailable()) return null
+        return FirebaseAuth.getInstance().currentUser?.uid
     }
 
-    fun sendPasswordResetEmail(email: String, onComplete: (Boolean, String?) -> Unit) {
+    fun getCurrentEmail(): String? {
+        if (!isAvailable()) return null
+        return FirebaseAuth.getInstance().currentUser?.email
+    }
+
+    fun isSignedIn(): Boolean {
+        return getCurrentUid() != null
+    }
+
+    fun signIn(
+        email: String,
+        password: String,
+        onComplete: (Boolean, String?) -> Unit
+    ) {
         if (!isAvailable()) {
-            onComplete(false, null)
+            onComplete(false, "Firebase chưa được cấu hình")
             return
         }
-        try {
-            FirebaseAuth.getInstance()
-                .sendPasswordResetEmail(email.trim())
-                .addOnSuccessListener { onComplete(true, null) }
-                .addOnFailureListener { e ->
-                    Log.w(TAG, "sendPasswordResetEmail thất bại: ${e.message}")
-                    onComplete(false, e.message)
+
+        FirebaseAuth.getInstance()
+            .signInWithEmailAndPassword(email.trim(), password)
+            .addOnSuccessListener { result ->
+                val uid = result.user?.uid
+
+                if (uid.isNullOrBlank()) {
+                    onComplete(false, "Không nhận được UID")
+                    return@addOnSuccessListener
                 }
-        } catch (e: Throwable) {
-            onComplete(false, e.message)
+
+                Log.d(TAG, "Firebase đăng nhập thành công")
+                onComplete(true, uid)
+            }
+            .addOnFailureListener { e ->
+                Log.w(TAG, "Firebase signIn thất bại", e)
+                onComplete(false, e.message)
+            }
+    }
+
+    fun register(
+        email: String,
+        password: String,
+        onComplete: (Boolean, String?) -> Unit
+    ) {
+        if (!isAvailable()) {
+            onComplete(false, "Firebase chưa được cấu hình")
+            return
         }
+
+        FirebaseAuth.getInstance()
+            .createUserWithEmailAndPassword(email.trim(), password)
+            .addOnSuccessListener { result ->
+                val uid = result.user?.uid
+
+                if (uid.isNullOrBlank()) {
+                    onComplete(false, "Không nhận được UID")
+                    return@addOnSuccessListener
+                }
+
+                Log.d(TAG, "Firebase tạo tài khoản thành công")
+                onComplete(true, uid)
+            }
+            .addOnFailureListener { e ->
+                Log.w(TAG, "Firebase register thất bại", e)
+                onComplete(false, e.message)
+            }
+    }
+
+    fun sendPasswordResetEmail(
+        email: String,
+        onComplete: (Boolean, String?) -> Unit
+    ) {
+        if (!isAvailable()) {
+            onComplete(false, "Firebase chưa được cấu hình")
+            return
+        }
+
+        FirebaseAuth.getInstance()
+            .sendPasswordResetEmail(email.trim())
+            .addOnSuccessListener {
+                onComplete(true, null)
+            }
+            .addOnFailureListener { e ->
+                Log.w(TAG, "Password reset thất bại", e)
+                onComplete(false, e.message)
+            }
+    }
+
+    fun sendEmailVerification(
+        onComplete: (Boolean, String?) -> Unit
+    ) {
+        if (!isAvailable()) {
+            onComplete(false, "Firebase chưa được cấu hình")
+            return
+        }
+
+        val user = FirebaseAuth.getInstance().currentUser
+
+        if (user == null) {
+            onComplete(false, "Chưa có phiên đăng nhập")
+            return
+        }
+
+        user.sendEmailVerification()
+            .addOnSuccessListener {
+                onComplete(true, null)
+            }
+            .addOnFailureListener { e ->
+                onComplete(false, e.message)
+            }
     }
 
     fun signOut() {
-        if (!isAvailable()) return
-        try {
+        if (isAvailable()) {
             FirebaseAuth.getInstance().signOut()
-        } catch (_: Throwable) {
         }
     }
 }

@@ -16,13 +16,20 @@ sealed class ForgotPasswordEvent {
     object OtpInvalid : ForgotPasswordEvent()
     object PasswordResetSuccess : ForgotPasswordEvent()
     data class Error(val message: String) : ForgotPasswordEvent()
+    object ResetEmailSent : ForgotPasswordEvent()
 }
 
 class ForgotPasswordViewModel(
     private val userRepository: UserRepository = UserRepository(),
     private val otpGenerator: () -> String = { (100000..999999).random().toString() }
 ) : ViewModel() {
+    fun isFirebaseMode(): Boolean {
+        return userRepository.isFirebaseAuthEnabled()
+    }
 
+    private val _isLoading = MutableLiveData(false)
+
+    val isLoading: LiveData<Boolean> = _isLoading
     private val _uiState = MutableLiveData(ForgotPasswordUiState())
     val uiState: LiveData<ForgotPasswordUiState> = _uiState
 
@@ -38,6 +45,10 @@ class ForgotPasswordViewModel(
         newPassword: String,
         confirmPassword: String
     ) {
+        if (isFirebaseMode()) {
+            requestFirebasePasswordReset(studentIdOrEmail)
+            return
+        }
         val cleanInput = studentIdOrEmail.trim()
         if (cleanInput.isEmpty()) {
             _event.value = ForgotPasswordEvent.ValidationError(
@@ -80,13 +91,59 @@ class ForgotPasswordViewModel(
         _event.value = ForgotPasswordEvent.OtpSent(activeOtp)
     }
 
+    private fun requestFirebasePasswordReset(
+        input: String
+    ) {
+        if (_isLoading.value == true) return
+
+        val email = input.trim().lowercase()
+
+        if (
+            email.isEmpty() ||
+            !email.contains("@") ||
+            email.substringAfter("@").isBlank()
+        ) {
+            _event.value =
+                ForgotPasswordEvent.ValidationError(
+                    "studentIdOrEmail",
+                    "Vui lòng nhập địa chỉ email"
+                )
+
+            return
+        }
+
+        _isLoading.value = true
+
+        userRepository.sendPasswordResetEmail(
+            email
+        ) { success, _ ->
+
+            _isLoading.postValue(false)
+
+            if (success) {
+                _event.postValue(
+                    ForgotPasswordEvent.ResetEmailSent
+                )
+            } else {
+                _event.postValue(
+                    ForgotPasswordEvent.Error(
+                        "Không thể gửi yêu cầu. " +
+                                "Vui lòng kiểm tra kết nối và thử lại."
+                    )
+                )
+            }
+        }
+    }
+
     fun resendOtp() {
+        if (isFirebaseMode()) return
         if (targetUserId.isBlank() || _uiState.value?.isOtpStep != true) return
         activeOtp = otpGenerator()
         _event.value = ForgotPasswordEvent.OtpSent(activeOtp)
     }
 
     fun verifyOtpAndReset(enteredOtp: String) {
+        if (isFirebaseMode()) return
         if (enteredOtp.length < 6) return
         if (activeOtp.isBlank() || enteredOtp != activeOtp) {
             _event.value = ForgotPasswordEvent.OtpInvalid
