@@ -4,7 +4,7 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:orientation="vertical"
-    android:fitsSystemWindows="true"
+    android:fitsSystemWindows="false"
     android:background="@color/cs_edit_page">
     <!-- Figma 60:390: white bar 56dp, outlined circular back button -->
     <FrameLayout

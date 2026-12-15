@@ -11,6 +11,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import com.bumptech.glide.Glide
 import com.example.baocaocuoiky.R
+import com.example.baocaocuoiky.ui.common.KeyboardInsetsHelper
 import com.example.baocaocuoiky.data.model.Post
 import com.example.baocaocuoiky.data.model.PostType
 import com.example.baocaocuoiky.databinding.ActivityEditPostBinding
@@ -45,6 +46,7 @@ class EditPostActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         binding = ActivityEditPostBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        KeyboardInsetsHelper.apply(window, binding.root)
 
         postId = intent.getStringExtra(EXTRA_POST_ID).orEmpty()
         if (postId.isBlank()) {

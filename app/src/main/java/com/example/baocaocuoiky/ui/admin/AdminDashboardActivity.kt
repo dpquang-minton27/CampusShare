@@ -7,6 +7,7 @@ import android.os.Bundle
 import android.text.Editable
 import android.text.TextWatcher
 import android.view.View
+import android.view.WindowManager
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.viewModels
@@ -18,8 +19,7 @@ import com.example.baocaocuoiky.data.model.Post
 import com.example.baocaocuoiky.databinding.ActivityAdminDashboardBinding
 import com.example.baocaocuoiky.databinding.DialogAdminRejectBinding
 import com.example.baocaocuoiky.ui.auth.LoginActivity
-import androidx.core.view.ViewCompat
-import androidx.core.view.WindowInsetsCompat
+import com.example.baocaocuoiky.ui.common.KeyboardInsetsHelper
 class AdminDashboardActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityAdminDashboardBinding
@@ -36,23 +36,7 @@ class AdminDashboardActivity : AppCompatActivity() {
         setContentView(binding.root)
 
 
-        ViewCompat.setOnApplyWindowInsetsListener(binding.root) { view, insets ->
-            val safeInsets = insets.getInsets(
-                WindowInsetsCompat.Type.systemBars() or
-                        WindowInsetsCompat.Type.displayCutout()
-            )
-
-            view.setPadding(
-                safeInsets.left,
-                safeInsets.top,
-                safeInsets.right,
-                safeInsets.bottom
-            )
-
-            insets
-        }
-
-        ViewCompat.requestApplyInsets(binding.root)
+        KeyboardInsetsHelper.apply(window, binding.root)
 
         // Setup observers
         viewModel.stats.observe(this) { stats ->
@@ -249,5 +233,8 @@ class AdminDashboardActivity : AppCompatActivity() {
         }
 
         dialog.show()
+        dialog.window?.setSoftInputMode(
+            WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+        )
     }
 }

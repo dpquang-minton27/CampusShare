@@ -38,7 +38,8 @@
             android:windowSoftInputMode="adjustResize" />
         <activity
             android:name=".MainActivity"
-            android:exported="false" />
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
         <activity
             android:name=".ui.home.CreatePostActivity"
             android:exported="false"
@@ -62,7 +63,8 @@
             android:exported="false" />
         <activity
             android:name=".ui.admin.AdminDashboardActivity"
-            android:exported="false" />
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
         <activity
             android:name=".ui.admin.AdminPostDetailActivity"
             android:exported="false" />

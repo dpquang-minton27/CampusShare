@@ -5,6 +5,7 @@ import android.content.res.ColorStateList
 import android.graphics.Color
 import android.os.Bundle
 import android.view.View
+import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.viewModels
 import androidx.appcompat.app.AppCompatActivity
@@ -105,7 +106,7 @@ class PostRequestsActivity : AppCompatActivity() {
     private fun handleReject(req: ExchangeRequest) {
         val dialogBinding = DialogRejectRequestBinding.inflate(layoutInflater)
 
-        AlertDialog.Builder(this)
+        val dialog = AlertDialog.Builder(this)
             .setTitle("Từ chối yêu cầu")
             .setMessage("Nhập lý do từ chối gửi tới ${req.requesterName}:")
             .setView(dialogBinding.root)
@@ -119,6 +120,9 @@ class PostRequestsActivity : AppCompatActivity() {
                 viewModel.rejectRequest(req.requestId, reason)
             }
             .show()
+        dialog.window?.setSoftInputMode(
+            WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+        )
     }
 
     private fun confirmAccept(req: ExchangeRequest) {

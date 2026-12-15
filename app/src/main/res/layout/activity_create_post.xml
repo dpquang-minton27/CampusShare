@@ -6,9 +6,9 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@color/cs_bg"
-    android:fitsSystemWindows="true"
+    android:fitsSystemWindows="false"
     android:orientation="vertical">
-    <!-- android:fitsSystemWindows="true" giúp tự động nằm bên dưới cái header trên cùng -->
+    <!-- Insets duoc xu ly boi KeyboardInsetsHelper trong Activity. -->
     <!-- 56dp white top bar, centered title and outlined back circle. -->
     <FrameLayout
         android:layout_width="match_parent"

@@ -6,8 +6,7 @@ import android.text.InputType
 import android.widget.Toast
 import androidx.activity.viewModels
 import androidx.appcompat.app.AppCompatActivity
-import androidx.core.view.ViewCompat
-import androidx.core.view.WindowInsetsCompat
+import com.example.baocaocuoiky.ui.common.KeyboardInsetsHelper
 import com.example.baocaocuoiky.MainActivity
 import com.example.baocaocuoiky.R
 import com.example.baocaocuoiky.data.model.User
@@ -24,11 +23,7 @@ class LoginActivity : AppCompatActivity() {
         binding = ActivityLoginBinding.inflate(layoutInflater)
         setContentView(binding.root)
 
-        ViewCompat.setOnApplyWindowInsetsListener(binding.root) { view, insets ->
-            val statusBarInsets = insets.getInsets(WindowInsetsCompat.Type.statusBars())
-            view.setPadding(0, statusBarInsets.top, 0, 0)
-            insets
-        }
+        KeyboardInsetsHelper.apply(window, binding.root)
 
         // Observe login result
         viewModel.loginResult.observe(this) { result ->
