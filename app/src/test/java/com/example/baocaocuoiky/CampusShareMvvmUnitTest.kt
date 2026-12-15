@@ -336,7 +336,7 @@ class CampusShareMvvmUnitTest {
             conditionPercent = 95,
             pickupLocation = "Sảnh Khu A",
             postType = PostType.GIVE_AWAY,
-            postStatus = PostStatus.AVAILABLE
+            postStatus = PostStatus.PENDING
         )
         try {
             val newPoints = postRepository.createPostAndAwardPoints(validPost, actingUserId = owner.userId)
@@ -542,7 +542,7 @@ class CampusShareMvvmUnitTest {
             title = "Chuột test trùng ID",
             description = "Mô tả chuột test",
             postType = PostType.GIVE_AWAY,
-            postStatus = PostStatus.AVAILABLE
+            postStatus = PostStatus.PENDING
         )
         try {
             assertEquals(initialPoints + 10, postRepository.createPostAndAwardPoints(post, owner.userId))
@@ -603,6 +603,37 @@ class CampusShareMvvmUnitTest {
         } finally {
             postRepository.adminDeletePost(postId, actingAdminId = "admin1")
             AppDataStore.updateUser(userRepository.getUserById("u1")!!.copy(greenPoints = initialPoints))
+        }
+    }
+
+    @Test
+    fun ownerSoftDelete_preservesTombstoneAndRejectsNonOwner() {
+        val id = "p_unit_soft_delete"
+        val post = Post(postId = id, ownerId = "u1", title = "Delete example",
+            description = "Example object", pickupLocation = "Campus", postStatus = PostStatus.PENDING)
+        postRepository.createPost(post)
+        try {
+            assertFalse(postRepository.deletePost(id, actingUserId = "u2"))
+            assertTrue(postRepository.deletePost(id, actingUserId = "u1"))
+            assertEquals(PostStatus.DELETED, postRepository.getPostById(id)?.postStatus)
+            assertFalse(postRepository.deletePost(id, actingUserId = "u1"))
+            assertFalse(postRepository.updatePost(post.copy(title = "Restore"), actingUserId = "u1"))
+        } finally {
+            postRepository.adminDeletePost(id, actingAdminId = "admin1")
+        }
+    }
+
+    @Test
+    fun ownerEditApprovedPost_requiresModerationAgain() {
+        val id = "p_unit_reapprove"
+        val post = Post(postId = id, ownerId = "u1", title = "Approved post",
+            description = "Old description", pickupLocation = "Campus", postStatus = PostStatus.AVAILABLE)
+        postRepository.createPost(post)
+        try {
+            assertTrue(postRepository.updatePost(post.copy(title = "Updated post"), actingUserId = "u1"))
+            assertEquals(PostStatus.PENDING, postRepository.getPostById(id)?.postStatus)
+        } finally {
+            postRepository.adminDeletePost(id, actingAdminId = "admin1")
         }
     }
 }

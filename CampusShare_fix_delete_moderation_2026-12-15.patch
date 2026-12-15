@@ -1,0 +1,447 @@
+diff --git a/app/src/main/java/com/example/baocaocuoiky/data/local/AppDataStore.kt b/app/src/main/java/com/example/baocaocuoiky/data/local/AppDataStore.kt
+--- a/app/src/main/java/com/example/baocaocuoiky/data/local/AppDataStore.kt
++++ b/app/src/main/java/com/example/baocaocuoiky/data/local/AppDataStore.kt
+@@ -507,1 +507,2 @@
+         if (actingUserId.isBlank() || post.postId.isBlank() || post.ownerId != actingUserId) return null
++        if (post.postStatus != PostStatus.PENDING) return null
+@@ -716,10 +717,23 @@
+     fun deletePostByOwner(postId: String, actingUserId: String): Boolean {
+         if (actingUserId.isBlank() || isUserLocked(actingUserId)) return false
+-        val existing = posts.firstOrNull { it.postId == postId } ?: return false
+-        if (existing.ownerId != actingUserId) return false
+-        // Bảo toàn lịch sử giao dịch cho bài đã hoàn tất
+-        if (existing.postStatus == PostStatus.TAKEN || existing.postStatus == PostStatus.EXCHANGED) {
+-            return false
++        val index = posts.indexOfFirst { it.postId == postId }
++        if (index < 0) return false
++        val current = posts[index]
++        if (current.ownerId != actingUserId ||
++            current.postStatus !in listOf(PostStatus.PENDING, PostStatus.AVAILABLE, PostStatus.HIDDEN) ||
++            !current.acceptedRequestId.isNullOrBlank()) return false
++        val deleted = current.copy(postStatus = PostStatus.DELETED)
++        posts[index] = deleted
++        for (i in requests.indices) {
++            val request = requests[i]
++            if (request.postId == postId && request.requestStatus == RequestStatus.PENDING) {
++                requests[i] = request.copy(
++                    requestStatus = RequestStatus.REJECTED,
++                    rejectReason = "Bài đăng đã bị tác giả xóa"
++                )
++            }
+         }
+-        return deletePostInternal(postId)
++        // Preserve favorites and historical requests; public views exclude DELETED.
++        FirebaseSyncManager.syncPost(deleted)
++        return true
+     }
+diff --git a/app/src/main/java/com/example/baocaocuoiky/data/model/Post.kt b/app/src/main/java/com/example/baocaocuoiky/data/model/Post.kt
+--- a/app/src/main/java/com/example/baocaocuoiky/data/model/Post.kt
++++ b/app/src/main/java/com/example/baocaocuoiky/data/model/Post.kt
+@@ -13,2 +13,3 @@
+     const val HIDDEN = "HIDDEN"       // Đã ẩn
++    const val DELETED = "DELETED"     // Xoa logic; khong cong khai, giu lich su
+ }
+@@ -29,3 +30,3 @@
+     val postType: String = PostType.GIVE_AWAY,
+-    val postStatus: String = PostStatus.AVAILABLE,
++    val postStatus: String = PostStatus.PENDING,
+     val exchangeNote: String = "",
+diff --git a/app/src/main/java/com/example/baocaocuoiky/data/remote/FirestoreCommandService.kt b/app/src/main/java/com/example/baocaocuoiky/data/remote/FirestoreCommandService.kt
+--- a/app/src/main/java/com/example/baocaocuoiky/data/remote/FirestoreCommandService.kt
++++ b/app/src/main/java/com/example/baocaocuoiky/data/remote/FirestoreCommandService.kt
+@@ -35,1 +35,1 @@
+-        if (post.postId.isBlank() || post.postStatus !in listOf(PostStatus.AVAILABLE, PostStatus.PENDING)) {
++        if (post.postId.isBlank() || post.postStatus != PostStatus.PENDING) {
+@@ -313,1 +313,75 @@
++    /** A DELETE is a tombstone update, never a physical Firestore document removal. */
++    fun softDeletePost(postId: String, actingUid: String,
++                       onComplete: (Boolean, String?) -> Unit) {
++        if (!validCaller(actingUid) || postId.isBlank()) {
++            onComplete(false, "Phiên đăng nhập không hợp lệ")
++            return
++        }
++        val db = FirebaseFirestore.getInstance()
++        val ref = db.collection("posts").document(postId)
++        db.runTransaction { tx ->
++            val current = tx.get(ref)
++            check(current.exists() && current.getString("ownerId") == actingUid) {
++                "Bài đăng không tồn tại hoặc không thuộc tài khoản"
++            }
++            check(current.getString("postStatus") in listOf(
++                PostStatus.AVAILABLE, PostStatus.PENDING, PostStatus.HIDDEN
++            ) && current.getString("acceptedRequestId").isNullOrBlank()) {
++                "Bài đăng đã hoàn tất hoặc đã xóa"
++            }
++            tx.update(ref, mapOf(
++                "postStatus" to PostStatus.DELETED,
++                "updatedAt" to System.currentTimeMillis()
++            ))
++            Unit
++        }.addOnSuccessListener {
++            // The tombstone is committed; reconcile outstanding requests separately.
++            rejectPendingForDeletedPost(db, postId, actingUid) { reconciled ->
++                onComplete(true, if (reconciled) null else
++                    "Đã xóa bài; một số yêu cầu chờ chưa được cập nhật")
++            }
++        }.addOnFailureListener { error ->
++            Log.w(TAG, "Soft-delete post failed", error)
++            onComplete(false, error.message ?: "Không thể xóa bài đăng")
++        }
++    }
++
++    private fun rejectPendingForDeletedPost(db: FirebaseFirestore, postId: String,
++                                            ownerUid: String, onComplete: (Boolean) -> Unit) {
++        db.collection("requests")
++            .whereEqualTo("ownerId", ownerUid)
++            .whereEqualTo("postId", postId)
++            .whereEqualTo("requestStatus", RequestStatus.PENDING)
++            .get()
++            .addOnSuccessListener { snapshot ->
++                val pending = snapshot.documents
++                fun commitChunk(start: Int) {
++                    if (start >= pending.size) {
++                        onComplete(true)
++                        return
++                    }
++                    val batch = db.batch()
++                    val now = System.currentTimeMillis()
++                    pending.drop(start).take(400).forEach { doc ->
++                        batch.update(doc.reference, mapOf(
++                            "requestStatus" to RequestStatus.REJECTED,
++                            "rejectReason" to "Bài đăng đã bị tác giả xóa",
++                            "updatedAt" to now
++                        ))
++                    }
++                    batch.commit()
++                        .addOnSuccessListener { commitChunk(start + 400) }
++                        .addOnFailureListener { error ->
++                            Log.w(TAG, "Soft-delete request cleanup failed", error)
++                            onComplete(false)
++                        }
++                }
++                commitChunk(0)
++            }
++            .addOnFailureListener { error ->
++                Log.w(TAG, "Soft-delete request lookup failed", error)
++                onComplete(false)
++            }
++    }
++
+     /** Server-confirmed content edit; never overwrite counters, winner or visibility fields. */
+@@ -334,6 +408,8 @@
+-            check(current.getString("postStatus") !in listOf(PostStatus.TAKEN, PostStatus.EXCHANGED)) {
+-                "Bài đăng đã hoàn thành, không thể sửa"
++            val status = current.getString("postStatus")
++            check(status == PostStatus.PENDING || status == PostStatus.AVAILABLE ||
++                (status == PostStatus.HIDDEN && current.getString("hiddenBy") == "OWNER")) {
++                "Bài đăng này không thể sửa"
+             }
+-            tx.update(ref, mapOf(
++            val changes = mutableMapOf<String, Any>(
+                 "title" to post.title.trim(),
+                 "description" to post.description.trim(),
+@@ -347,3 +423,6 @@
+                 "exchangeNote" to post.exchangeNote,
+                 "updatedAt" to System.currentTimeMillis()
+-            ))
++            )
++            if (status == PostStatus.AVAILABLE) changes["postStatus"] = PostStatus.PENDING
++            if (status == PostStatus.HIDDEN) changes["hiddenFromStatus"] = PostStatus.PENDING
++            tx.update(ref, changes)
+diff --git a/app/src/main/java/com/example/baocaocuoiky/data/repository/PostRepository.kt b/app/src/main/java/com/example/baocaocuoiky/data/repository/PostRepository.kt
+--- a/app/src/main/java/com/example/baocaocuoiky/data/repository/PostRepository.kt
++++ b/app/src/main/java/com/example/baocaocuoiky/data/repository/PostRepository.kt
+@@ -63,5 +63,6 @@
+         val oldPost = AppDataStore.posts[index]
+         if (oldPost.ownerId != actingUserId) return false
+-        if (oldPost.postStatus == PostStatus.TAKEN || oldPost.postStatus == PostStatus.EXCHANGED) {
++        if (oldPost.postStatus in listOf(PostStatus.TAKEN, PostStatus.EXCHANGED, PostStatus.DELETED) ||
++            (oldPost.postStatus == PostStatus.HIDDEN && oldPost.hiddenBy == "ADMIN")) {
+             return false
+         }
+@@ -81,4 +82,7 @@
+             imageUrls = if (cleanImages.isNotEmpty()) cleanImages else listOfNotNull(coverImage.ifBlank { null }),
+             postType = post.postType,
+-            exchangeNote = post.exchangeNote.trim()
++            exchangeNote = post.exchangeNote.trim(),
++            // A public post requires fresh moderation after editing its content.
++            postStatus = if (oldPost.postStatus == PostStatus.AVAILABLE) PostStatus.PENDING else oldPost.postStatus,
++            hiddenFromStatus = if (oldPost.postStatus == PostStatus.HIDDEN) PostStatus.PENDING else oldPost.hiddenFromStatus
+         )
+@@ -119,5 +123,16 @@
++    /** Legacy synchronous API for offline demo only. */
+     fun deletePost(postId: String, actingUserId: String): Boolean {
+-        // Chưa có workflow xóa cascade an toàn trong Firebase: chỉ dùng Ẩn bài.
+-        if ((BuildConfig.CAMPUSSHARE_BACKEND == "firebase")) return false
++        if (BuildConfig.CAMPUSSHARE_BACKEND == "firebase") return false
+         return AppDataStore.deletePostByOwner(postId, actingUserId)
+     }
++
++    /** Confirmed soft delete; Firebase must acknowledge the write before success. */
++    fun deletePostConfirmed(postId: String, actingUserId: String,
++                            onComplete: (Boolean, String?) -> Unit) {
++        if (BuildConfig.CAMPUSSHARE_BACKEND == "firebase") {
++            FirestoreCommandService.softDeletePost(postId, actingUserId, onComplete)
++        } else {
++            val deleted = AppDataStore.deletePostByOwner(postId, actingUserId)
++            onComplete(deleted, if (deleted) null else "Không thể xóa bài này")
++        }
++    }
+@@ -151,4 +166,6 @@
+     fun getFavoritePosts(userId: String): List<Post> {
+         val favIds = AppDataStore.getFavoritePostIds(userId)
+-        return AppDataStore.posts.filter { favIds.contains(it.postId) }
++        return AppDataStore.posts.filter {
++            favIds.contains(it.postId) && it.postStatus != PostStatus.DELETED
++        }
+     }
+diff --git a/app/src/main/java/com/example/baocaocuoiky/ui/home/CreatePostActivity.kt b/app/src/main/java/com/example/baocaocuoiky/ui/home/CreatePostActivity.kt
+--- a/app/src/main/java/com/example/baocaocuoiky/ui/home/CreatePostActivity.kt
++++ b/app/src/main/java/com/example/baocaocuoiky/ui/home/CreatePostActivity.kt
+@@ -54,1 +54,1 @@
+-                    val msg = if (editingPostId == null) "Đăng tin thành công! +10 Điểm Sống Xanh" else "Đã cập nhật bài đăng!"
++                    val msg = if (editingPostId == null) "Đã gửi bài, chờ Admin phê duyệt! +10 Điểm Sống Xanh" else "Đã lưu thay đổi, bài cần Admin duyệt lại!"
+diff --git a/app/src/main/java/com/example/baocaocuoiky/ui/home/CreatePostViewModel.kt b/app/src/main/java/com/example/baocaocuoiky/ui/home/CreatePostViewModel.kt
+--- a/app/src/main/java/com/example/baocaocuoiky/ui/home/CreatePostViewModel.kt
++++ b/app/src/main/java/com/example/baocaocuoiky/ui/home/CreatePostViewModel.kt
+@@ -99,4 +99,4 @@
+                     imageUrls = uploadedImages,
+                     postType = postType,
+-                    postStatus = PostStatus.AVAILABLE,
++                    postStatus = PostStatus.PENDING,
+                     exchangeNote = exchangeNote.trim()
+diff --git a/app/src/main/java/com/example/baocaocuoiky/ui/home/MyPostsActivity.kt b/app/src/main/java/com/example/baocaocuoiky/ui/home/MyPostsActivity.kt
+--- a/app/src/main/java/com/example/baocaocuoiky/ui/home/MyPostsActivity.kt
++++ b/app/src/main/java/com/example/baocaocuoiky/ui/home/MyPostsActivity.kt
+@@ -142,7 +142,10 @@
+             .setPositiveButton("Xóa") { _, _ ->
+-                if (viewModel.deletePost(post.postId)) {
+-                    Toast.makeText(this, "Đã xóa bài đăng!", Toast.LENGTH_SHORT).show()
+-                } else {
+-                    Toast.makeText(this, "Không thể xóa bài đăng này!", Toast.LENGTH_SHORT).show()
++                viewModel.deletePostConfirmed(post.postId) { ok, warning ->
++                    val message = if (ok) {
++                        warning ?: "Đã xóa bài đăng!"
++                    } else {
++                        warning ?: "Không thể xóa bài đăng này!"
++                    }
++                    Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+                 }
+             }
+diff --git a/app/src/main/java/com/example/baocaocuoiky/ui/home/MyPostsViewModel.kt b/app/src/main/java/com/example/baocaocuoiky/ui/home/MyPostsViewModel.kt
+--- a/app/src/main/java/com/example/baocaocuoiky/ui/home/MyPostsViewModel.kt
++++ b/app/src/main/java/com/example/baocaocuoiky/ui/home/MyPostsViewModel.kt
+@@ -66,8 +66,12 @@
+-    fun deletePost(postId: String): Boolean {
+-        val userId = sessionRepository.getCurrentUser()?.userId ?: return false
+-        val deleted = postRepository.deletePost(postId, actingUserId = userId)
+-        if (deleted) {
+-            loadMyPosts()
++    /** Avoid claiming success until Firestore confirms the soft-delete transaction. */
++    fun deletePostConfirmed(postId: String, onComplete: (Boolean, String?) -> Unit) {
++        val uid = sessionRepository.getCurrentUser()?.userId
++        if (uid == null) {
++            onComplete(false, "Vui lòng đăng nhập lại")
++            return
+         }
+-        return deleted
++        postRepository.deletePostConfirmed(postId, uid) { ok, warning ->
++            if (ok) loadMyPosts()
++            onComplete(ok, warning)
++        }
+     }
+diff --git a/app/src/test/java/com/example/baocaocuoiky/CampusShareMvvmUnitTest.kt b/app/src/test/java/com/example/baocaocuoiky/CampusShareMvvmUnitTest.kt
+--- a/app/src/test/java/com/example/baocaocuoiky/CampusShareMvvmUnitTest.kt
++++ b/app/src/test/java/com/example/baocaocuoiky/CampusShareMvvmUnitTest.kt
+@@ -339,4 +339,4 @@
+             postType = PostType.GIVE_AWAY,
+-            postStatus = PostStatus.AVAILABLE
++            postStatus = PostStatus.PENDING
+         )
+         try {
+@@ -544,4 +544,4 @@
+             postType = PostType.GIVE_AWAY,
+-            postStatus = PostStatus.AVAILABLE
++            postStatus = PostStatus.PENDING
+         )
+         try {
+@@ -608,3 +608,34 @@
+         }
+     }
++
++    @Test
++    fun ownerSoftDelete_preservesTombstoneAndRejectsNonOwner() {
++        val id = "p_unit_soft_delete"
++        val post = Post(postId = id, ownerId = "u1", title = "Delete example",
++            description = "Example object", pickupLocation = "Campus", postStatus = PostStatus.PENDING)
++        postRepository.createPost(post)
++        try {
++            assertFalse(postRepository.deletePost(id, actingUserId = "u2"))
++            assertTrue(postRepository.deletePost(id, actingUserId = "u1"))
++            assertEquals(PostStatus.DELETED, postRepository.getPostById(id)?.postStatus)
++            assertFalse(postRepository.deletePost(id, actingUserId = "u1"))
++            assertFalse(postRepository.updatePost(post.copy(title = "Restore"), actingUserId = "u1"))
++        } finally {
++            postRepository.adminDeletePost(id, actingAdminId = "admin1")
++        }
++    }
++
++    @Test
++    fun ownerEditApprovedPost_requiresModerationAgain() {
++        val id = "p_unit_reapprove"
++        val post = Post(postId = id, ownerId = "u1", title = "Approved post",
++            description = "Old description", pickupLocation = "Campus", postStatus = PostStatus.AVAILABLE)
++        postRepository.createPost(post)
++        try {
++            assertTrue(postRepository.updatePost(post.copy(title = "Updated post"), actingUserId = "u1"))
++            assertEquals(PostStatus.PENDING, postRepository.getPostById(id)?.postStatus)
++        } finally {
++            postRepository.adminDeletePost(id, actingAdminId = "admin1")
++        }
++    }
+ }
+diff --git a/docs/firebase/firestore.rules b/docs/firebase/firestore.rules
+--- a/docs/firebase/firestore.rules
++++ b/docs/firebase/firestore.rules
+@@ -84,7 +84,20 @@
+     function ownerContentEdit() {
+-      return validPostContent(request.resource.data) && changesOnly([
++      let fields = [
+         'title', 'description', 'categoryId', 'categoryName',
+         'conditionPercent', 'pickupLocation', 'imageUrl', 'imageUrls',
+         'postType', 'exchangeNote', 'updatedAt'
+-      ]);
++      ];
++      return validPostContent(request.resource.data) && (
++        (resource.data.postStatus == 'PENDING'
++          && request.resource.data.postStatus == 'PENDING'
++          && changesOnly(fields))
++        || (resource.data.postStatus == 'AVAILABLE'
++          && request.resource.data.postStatus == 'PENDING'
++          && changesOnly(fields.concat(['postStatus'])))
++        || (resource.data.postStatus == 'HIDDEN'
++          && resource.data.hiddenBy == 'OWNER'
++          && request.resource.data.postStatus == 'HIDDEN'
++          && request.resource.data.hiddenFromStatus == 'PENDING'
++          && changesOnly(fields.concat(['hiddenFromStatus'])))
++      );
+     }
+@@ -104,3 +117,9 @@
+         && changesOnly(['postStatus', 'hiddenBy', 'hiddenFromStatus', 'updatedAt']);
++    }
++    function ownerSoftDelete() {
++      return resource.data.postStatus in ['PENDING', 'AVAILABLE', 'HIDDEN']
++        && resource.data.get('acceptedRequestId', null) == null
++        && request.resource.data.postStatus == 'DELETED'
++        && changesOnly(['postStatus', 'updatedAt']);
+     }
+ 
+@@ -171,1 +190,1 @@
+-        && request.resource.data.postStatus in ['AVAILABLE','PENDING']
++        && request.resource.data.postStatus == 'PENDING'
+@@ -188,1 +207,1 @@
+-        && (ownerContentEdit() || ownerHide() || ownerRestore() || acceptsWinner(postId))
++        && (ownerContentEdit() || ownerHide() || ownerRestore() || ownerSoftDelete() || acceptsWinner(postId))
+diff --git a/rules-tests/firebase-regression.test.cjs b/rules-tests/firebase-regression.test.cjs
+--- a/rules-tests/firebase-regression.test.cjs
++++ b/rules-tests/firebase-regression.test.cjs
+@@ -9,1 +9,1 @@
+-const { doc, setDoc, getDoc, updateDoc } = require('firebase/firestore');
++const { doc, setDoc, getDoc, updateDoc, deleteDoc } = require('firebase/firestore');
+@@ -34,1 +34,21 @@
++      await setDoc(doc(db,'posts','p_delete'), {
++        postId:'p_delete', ownerId:'u1', ownerName:'u1', ownerClass:'K26',
++        categoryId:'books', categoryName:'Books', title:'Delete test book',
++        description:'Book available for request', conditionPercent:80, pickupLocation:'Campus',
++        imageUrl:'', imageUrls:[], postType:'GIVE_AWAY', postStatus:'AVAILABLE',
++        exchangeNote:'', requestCount:1, acceptedRequestId:null, createdAt:now,
++        updatedAt:now, hiddenBy:null, hiddenFromStatus:null
++      });
++      await setDoc(doc(db,'posts','p_completed'), {
++        postId:'p_completed', ownerId:'u1', ownerName:'u1', ownerClass:'K26',
++        categoryId:'books', categoryName:'Books', title:'Completed transaction',
++        description:'Completed exchange history', conditionPercent:80, pickupLocation:'Campus',
++        imageUrl:'', imageUrls:[], postType:'GIVE_AWAY', postStatus:'TAKEN',
++        exchangeNote:'', requestCount:1, acceptedRequestId:'winner', createdAt:now,
++        updatedAt:now, hiddenBy:null, hiddenFromStatus:null
++      });
++      await setDoc(doc(db,'requests','req_p_delete_u2'), {
++        requestId:'req_p_delete_u2', postId:'p_delete', ownerId:'u1', requesterId:'u2',
++        requestStatus:'PENDING', message:'Please give it to me', createdAt:now, updatedAt:now
++      });
+       await setDoc(doc(db,'requests','req_p_reg_u2'), {
+@@ -45,2 +65,20 @@
+     await assertFails(updateDoc(doc(u1,'posts','p_reg'),{title:'X'}));
+-    await assertSucceeds(updateDoc(doc(u1,'posts','p_reg'),{title:'Calculus updated', updatedAt:now+1}));
++    // An edit to a public post must send it back to the moderation queue.
++    await assertFails(updateDoc(doc(u1,'posts','p_reg'),{title:'Calculus updated', updatedAt:now+1}));
++    await assertSucceeds(updateDoc(doc(u1,'posts','p_reg'),{
++      title:'Calculus updated', postStatus:'PENDING', updatedAt:now+1
++    }));
++    // Non-owners cannot delete; completed transactions are immutable.
++    await assertSucceeds(getDoc(doc(u2,'posts','p_delete')));
++    await assertFails(updateDoc(doc(u2,'posts','p_delete'),{postStatus:'DELETED',updatedAt:now+2}));
++    await assertFails(updateDoc(doc(u1,'posts','p_completed'),{postStatus:'DELETED',updatedAt:now+2}));
++    await assertSucceeds(updateDoc(doc(u1,'posts','p_delete'),{postStatus:'DELETED',updatedAt:now+2}));
++    await assertFails(getDoc(doc(u2,'posts','p_delete')));
++    await assertSucceeds(getDoc(doc(u1,'posts','p_delete')));
++    await assertFails(updateDoc(doc(u1,'posts','p_delete'),{postStatus:'AVAILABLE',updatedAt:now+3}));
++    await assertFails(updateDoc(doc(u1,'posts','p_delete'),{title:'Edit after delete',updatedAt:now+3}));
++    await assertFails(deleteDoc(doc(u1,'posts','p_delete')));
++    // The owner may still reject pending requests after a soft deletion.
++    await assertSucceeds(updateDoc(doc(u1,'requests','req_p_delete_u2'),{
++      requestStatus:'REJECTED', rejectReason:'Owner deleted the post', updatedAt:now+3
++    }));
+diff --git a/rules-tests/rules.test.cjs b/rules-tests/rules.test.cjs
+--- a/rules-tests/rules.test.cjs
++++ b/rules-tests/rules.test.cjs
+@@ -31,2 +31,3 @@
+       await setDoc(doc(db,'users','u2'), userDoc('u2'));
++      await setDoc(doc(db,'users','admin'), {...userDoc('admin'), role:'ADMIN'});
+       await setDoc(doc(db,'publicProfiles','u1'), pubDoc('u1'));
+@@ -38,2 +39,3 @@
+     user1 = env.authenticatedContext('u1', { email:'u1@sv.ute.udn.vn', email_verified:true }).firestore();
+     user2 = env.authenticatedContext('u2', { email:'u2@sv.ute.udn.vn', email_verified:true }).firestore();
++    const adminDb = env.authenticatedContext('admin', {email:'admin@sv.ute.udn.vn', email_verified:true}).firestore();
+@@ -65,2 +67,2 @@
+         postId:'p_test',ownerId:'u1',ownerName:'u1',ownerClass:'K25',
+-        postStatus:'AVAILABLE',postType:'GIVE_AWAY',requestCount:0,
++        postStatus:'PENDING',postType:'GIVE_AWAY',requestCount:0,
+@@ -77,4 +79,36 @@
+     const created=await getDoc(doc(user1,'posts','p_test'));
+-    if (!created.exists()) throw new Error('Post not created');
++    if (!created.exists() || created.data().postStatus !== 'PENDING') throw new Error('Expected pending post');
++    await assertFails(getDoc(doc(user2,'posts','p_test')));
++    await assertFails(updateDoc(doc(user1,'posts','p_test'), {postStatus:'AVAILABLE',updatedAt:Date.now()}));
++
++    // Even a correctly rewarded client transaction cannot publish directly.
++    await assertFails(runTransaction(user1, async (tx) => {
++      const uRef=doc(user1,'users','u1');
++      const pRef=doc(user1,'publicProfiles','u1');
++      const postRef=doc(user1,'posts','p_bypass');
++      const eventRef=doc(user1,'green_point_transactions','CREATE_POST_p_bypass');
++      const u=await tx.get(uRef);
++      const pub=await tx.get(pRef);
++      const points=u.data().greenPoints+10;
++      const now=Date.now();
++      tx.set(postRef,{
++        postId:'p_bypass',ownerId:'u1',ownerName:'u1',ownerClass:'K25',
++        postStatus:'AVAILABLE',postType:'GIVE_AWAY',requestCount:0,
++        acceptedRequestId:null,hiddenBy:null,hiddenFromStatus:null,
++        imageUrl:'',imageUrls:[],createdAt:now,updatedAt:now,
++        categoryId:'books',categoryName:'Books',title:'Bypass test',
++        description:'A valid post that skips moderation',pickupLocation:'Campus',
++        conditionPercent:90,exchangeNote:''
++      });
++      tx.update(uRef,{greenPoints:points,lastRewardEventId:eventRef.id,updatedAt:now});
++      if(pub.exists()) tx.update(pRef,{greenPoints:points,updatedAt:now});
++      tx.set(eventRef,{transactionId:eventRef.id,userId:'u1',postId:'p_bypass',
++        points:10,reason:'CREATE_POST',createdAt:now});
++    }));
++
++    // Admin is the only role allowed to publish a new post.
++    await assertSucceeds(updateDoc(doc(adminDb,'posts','p_test'),{
++      postStatus:'AVAILABLE',updatedAt:Date.now()
++    }));
+ 
+     // 2) User u2 creates a Request + increments count in one transaction.

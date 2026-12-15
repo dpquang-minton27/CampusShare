@@ -63,13 +63,17 @@ class MyPostsViewModel(application: Application) : AndroidViewModel(application)
 
     val syncVersion: LiveData<Long> = postRepository.syncVersion
 
-    fun deletePost(postId: String): Boolean {
-        val userId = sessionRepository.getCurrentUser()?.userId ?: return false
-        val deleted = postRepository.deletePost(postId, actingUserId = userId)
-        if (deleted) {
-            loadMyPosts()
+    /** Avoid claiming success until Firestore confirms the soft-delete transaction. */
+    fun deletePostConfirmed(postId: String, onComplete: (Boolean, String?) -> Unit) {
+        val uid = sessionRepository.getCurrentUser()?.userId
+        if (uid == null) {
+            onComplete(false, "Vui lòng đăng nhập lại")
+            return
         }
-        return deleted
+        postRepository.deletePostConfirmed(postId, uid) { ok, warning ->
+            if (ok) loadMyPosts()
+            onComplete(ok, warning)
+        }
     }
 
     fun setHiddenConfirmed(postId: String, hide: Boolean,

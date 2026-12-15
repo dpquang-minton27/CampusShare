@@ -51,7 +51,7 @@ class CreatePostActivity : AppCompatActivity() {
         viewModel.createResult.observe(this) { result ->
             when (result) {
                 is CreatePostResult.Success -> {
-                    val msg = if (editingPostId == null) "Đăng tin thành công! +10 Điểm Sống Xanh" else "Đã cập nhật bài đăng!"
+                    val msg = if (editingPostId == null) "Đã gửi bài, chờ Admin phê duyệt! +10 Điểm Sống Xanh" else "Đã lưu thay đổi, bài cần Admin duyệt lại!"
                     Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
                     finish()
                 }

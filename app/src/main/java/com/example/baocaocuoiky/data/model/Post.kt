@@ -11,6 +11,7 @@ object PostStatus {
     const val TAKEN = "TAKEN"         // Đã cho xong
     const val EXCHANGED = "EXCHANGED" // Đã đổi xong
     const val HIDDEN = "HIDDEN"       // Đã ẩn
+    const val DELETED = "DELETED"     // Xoa logic; khong cong khai, giu lich su
 }
 
 data class Post(
@@ -27,7 +28,7 @@ data class Post(
     val pickupLocation: String = "",
     val imageUrl: String = "",
     val postType: String = PostType.GIVE_AWAY,
-    val postStatus: String = PostStatus.AVAILABLE,
+    val postStatus: String = PostStatus.PENDING,
     val exchangeNote: String = "",
     val requestCount: Int = 0,
     val createdAt: Long = System.currentTimeMillis(),

@@ -140,10 +140,13 @@ class MyPostsActivity : AppCompatActivity() {
             .setMessage("Bạn chắc chắn muốn xóa \"${post.title}\" không?")
             .setNegativeButton("Hủy", null)
             .setPositiveButton("Xóa") { _, _ ->
-                if (viewModel.deletePost(post.postId)) {
-                    Toast.makeText(this, "Đã xóa bài đăng!", Toast.LENGTH_SHORT).show()
-                } else {
-                    Toast.makeText(this, "Không thể xóa bài đăng này!", Toast.LENGTH_SHORT).show()
+                viewModel.deletePostConfirmed(post.postId) { ok, warning ->
+                    val message = if (ok) {
+                        warning ?: "Đã xóa bài đăng!"
+                    } else {
+                        warning ?: "Không thể xóa bài đăng này!"
+                    }
+                    Toast.makeText(this, message, Toast.LENGTH_LONG).show()
                 }
             }
             .show()

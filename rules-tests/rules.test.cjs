@@ -31,12 +31,14 @@ test('FireStore Rules: deny abuse and accept valid three-step workflow', async (
       const db = ctx.firestore();
       await setDoc(doc(db,'users','u1'), userDoc('u1'));
       await setDoc(doc(db,'users','u2'), userDoc('u2'));
+      await setDoc(doc(db,'users','admin'), {...userDoc('admin'), role:'ADMIN'});
       await setDoc(doc(db,'publicProfiles','u1'), pubDoc('u1'));
       await setDoc(doc(db,'publicProfiles','u2'), pubDoc('u2'));
     });
 
     user1 = env.authenticatedContext('u1', { email:'u1@sv.ute.udn.vn', email_verified:true }).firestore();
     user2 = env.authenticatedContext('u2', { email:'u2@sv.ute.udn.vn', email_verified:true }).firestore();
+    const adminDb = env.authenticatedContext('admin', {email:'admin@sv.ute.udn.vn', email_verified:true}).firestore();
     const visitor = env.authenticatedContext('visitor', {email:'visitor@sv.ute.udn.vn', email_verified:true}).firestore();
     const notVerified = env.authenticatedContext('u1',{email:'u1@sv.ute.udn.vn', email_verified:false}).firestore();
 
@@ -63,7 +65,7 @@ test('FireStore Rules: deny abuse and accept valid three-step workflow', async (
       const now=Date.now();
       tx.set(postRef,{
         postId:'p_test',ownerId:'u1',ownerName:'u1',ownerClass:'K25',
-        postStatus:'AVAILABLE',postType:'GIVE_AWAY',requestCount:0,
+        postStatus:'PENDING',postType:'GIVE_AWAY',requestCount:0,
         acceptedRequestId:null,hiddenBy:null,hiddenFromStatus:null,
         imageUrl:'',imageUrls:[],createdAt:now,updatedAt:now,
         categoryId:'books',categoryName:'Sách',title:'Test post',description:'Sách tham khảo',
@@ -75,7 +77,39 @@ test('FireStore Rules: deny abuse and accept valid three-step workflow', async (
         points:10,reason:'CREATE_POST',createdAt:now});
     }));
     const created=await getDoc(doc(user1,'posts','p_test'));
-    if (!created.exists()) throw new Error('Post not created');
+    if (!created.exists() || created.data().postStatus !== 'PENDING') throw new Error('Expected pending post');
+    await assertFails(getDoc(doc(user2,'posts','p_test')));
+    await assertFails(updateDoc(doc(user1,'posts','p_test'), {postStatus:'AVAILABLE',updatedAt:Date.now()}));
+
+    // Even a correctly rewarded client transaction cannot publish directly.
+    await assertFails(runTransaction(user1, async (tx) => {
+      const uRef=doc(user1,'users','u1');
+      const pRef=doc(user1,'publicProfiles','u1');
+      const postRef=doc(user1,'posts','p_bypass');
+      const eventRef=doc(user1,'green_point_transactions','CREATE_POST_p_bypass');
+      const u=await tx.get(uRef);
+      const pub=await tx.get(pRef);
+      const points=u.data().greenPoints+10;
+      const now=Date.now();
+      tx.set(postRef,{
+        postId:'p_bypass',ownerId:'u1',ownerName:'u1',ownerClass:'K25',
+        postStatus:'AVAILABLE',postType:'GIVE_AWAY',requestCount:0,
+        acceptedRequestId:null,hiddenBy:null,hiddenFromStatus:null,
+        imageUrl:'',imageUrls:[],createdAt:now,updatedAt:now,
+        categoryId:'books',categoryName:'Books',title:'Bypass test',
+        description:'A valid post that skips moderation',pickupLocation:'Campus',
+        conditionPercent:90,exchangeNote:''
+      });
+      tx.update(uRef,{greenPoints:points,lastRewardEventId:eventRef.id,updatedAt:now});
+      if(pub.exists()) tx.update(pRef,{greenPoints:points,updatedAt:now});
+      tx.set(eventRef,{transactionId:eventRef.id,userId:'u1',postId:'p_bypass',
+        points:10,reason:'CREATE_POST',createdAt:now});
+    }));
+
+    // Admin is the only role allowed to publish a new post.
+    await assertSucceeds(updateDoc(doc(adminDb,'posts','p_test'),{
+      postStatus:'AVAILABLE',updatedAt:Date.now()
+    }));
 
     // 2) User u2 creates a Request + increments count in one transaction.
     await assertSucceeds(runTransaction(user2, async (tx) => {

@@ -32,7 +32,7 @@ object FirestoreCommandService {
             onComplete(null, "Phiên Firebase không hợp lệ hoặc email chưa xác minh")
             return
         }
-        if (post.postId.isBlank() || post.postStatus !in listOf(PostStatus.AVAILABLE, PostStatus.PENDING)) {
+        if (post.postId.isBlank() || post.postStatus != PostStatus.PENDING) {
             onComplete(null, "Bài đăng không hợp lệ")
             return
         }
@@ -311,6 +311,80 @@ object FirestoreCommandService {
     }
 
 
+    /** A DELETE is a tombstone update, never a physical Firestore document removal. */
+    fun softDeletePost(postId: String, actingUid: String,
+                       onComplete: (Boolean, String?) -> Unit) {
+        if (!validCaller(actingUid) || postId.isBlank()) {
+            onComplete(false, "Phiên đăng nhập không hợp lệ")
+            return
+        }
+        val db = FirebaseFirestore.getInstance()
+        val ref = db.collection("posts").document(postId)
+        db.runTransaction { tx ->
+            val current = tx.get(ref)
+            check(current.exists() && current.getString("ownerId") == actingUid) {
+                "Bài đăng không tồn tại hoặc không thuộc tài khoản"
+            }
+            check(current.getString("postStatus") in listOf(
+                PostStatus.AVAILABLE, PostStatus.PENDING, PostStatus.HIDDEN
+            ) && current.getString("acceptedRequestId").isNullOrBlank()) {
+                "Bài đăng đã hoàn tất hoặc đã xóa"
+            }
+            tx.update(ref, mapOf(
+                "postStatus" to PostStatus.DELETED,
+                "updatedAt" to System.currentTimeMillis()
+            ))
+            Unit
+        }.addOnSuccessListener {
+            // The tombstone is committed; reconcile outstanding requests separately.
+            rejectPendingForDeletedPost(db, postId, actingUid) { reconciled ->
+                onComplete(true, if (reconciled) null else
+                    "Đã xóa bài; một số yêu cầu chờ chưa được cập nhật")
+            }
+        }.addOnFailureListener { error ->
+            Log.w(TAG, "Soft-delete post failed", error)
+            onComplete(false, error.message ?: "Không thể xóa bài đăng")
+        }
+    }
+
+    private fun rejectPendingForDeletedPost(db: FirebaseFirestore, postId: String,
+                                            ownerUid: String, onComplete: (Boolean) -> Unit) {
+        db.collection("requests")
+            .whereEqualTo("ownerId", ownerUid)
+            .whereEqualTo("postId", postId)
+            .whereEqualTo("requestStatus", RequestStatus.PENDING)
+            .get()
+            .addOnSuccessListener { snapshot ->
+                val pending = snapshot.documents
+                fun commitChunk(start: Int) {
+                    if (start >= pending.size) {
+                        onComplete(true)
+                        return
+                    }
+                    val batch = db.batch()
+                    val now = System.currentTimeMillis()
+                    pending.drop(start).take(400).forEach { doc ->
+                        batch.update(doc.reference, mapOf(
+                            "requestStatus" to RequestStatus.REJECTED,
+                            "rejectReason" to "Bài đăng đã bị tác giả xóa",
+                            "updatedAt" to now
+                        ))
+                    }
+                    batch.commit()
+                        .addOnSuccessListener { commitChunk(start + 400) }
+                        .addOnFailureListener { error ->
+                            Log.w(TAG, "Soft-delete request cleanup failed", error)
+                            onComplete(false)
+                        }
+                }
+                commitChunk(0)
+            }
+            .addOnFailureListener { error ->
+                Log.w(TAG, "Soft-delete request lookup failed", error)
+                onComplete(false)
+            }
+    }
+
     /** Server-confirmed content edit; never overwrite counters, winner or visibility fields. */
     fun updatePostContent(post: Post, actingUid: String, onComplete: (Boolean, String?) -> Unit) {
         if (!validCaller(actingUid) || post.ownerId != actingUid) {
@@ -331,10 +405,12 @@ object FirestoreCommandService {
             check(current.exists() && current.getString("ownerId") == actingUid) {
                 "Bài đăng không tồn tại hoặc không thuộc tài khoản"
             }
-            check(current.getString("postStatus") !in listOf(PostStatus.TAKEN, PostStatus.EXCHANGED)) {
-                "Bài đăng đã hoàn thành, không thể sửa"
+            val status = current.getString("postStatus")
+            check(status == PostStatus.PENDING || status == PostStatus.AVAILABLE ||
+                (status == PostStatus.HIDDEN && current.getString("hiddenBy") == "OWNER")) {
+                "Bài đăng này không thể sửa"
             }
-            tx.update(ref, mapOf(
+            val changes = mutableMapOf<String, Any>(
                 "title" to post.title.trim(),
                 "description" to post.description.trim(),
                 "categoryId" to post.categoryId,
@@ -346,7 +422,10 @@ object FirestoreCommandService {
                 "postType" to post.postType,
                 "exchangeNote" to post.exchangeNote,
                 "updatedAt" to System.currentTimeMillis()
-            ))
+            )
+            if (status == PostStatus.AVAILABLE) changes["postStatus"] = PostStatus.PENDING
+            if (status == PostStatus.HIDDEN) changes["hiddenFromStatus"] = PostStatus.PENDING
+            tx.update(ref, changes)
             Unit
         }.addOnSuccessListener { onComplete(true, null) }
             .addOnFailureListener { onComplete(false, it.message ?: "Không cập nhật được bài đăng") }

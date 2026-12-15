@@ -505,6 +505,7 @@ object AppDataStore {
         // Không ghi dữ liệu local trước khi transaction Firebase xác nhận.
         if ((BuildConfig.CAMPUSSHARE_BACKEND == "firebase")) return null
         if (actingUserId.isBlank() || post.postId.isBlank() || post.ownerId != actingUserId) return null
+        if (post.postStatus != PostStatus.PENDING) return null
         // Chống cộng điểm trùng nếu postId đã tồn tại
         if (posts.any { it.postId == post.postId }) return null
         val ownerIdx = registeredAccounts.indexOfFirst { it.first.userId == actingUserId }
@@ -715,13 +716,26 @@ object AppDataStore {
     @Synchronized
     fun deletePostByOwner(postId: String, actingUserId: String): Boolean {
         if (actingUserId.isBlank() || isUserLocked(actingUserId)) return false
-        val existing = posts.firstOrNull { it.postId == postId } ?: return false
-        if (existing.ownerId != actingUserId) return false
-        // Bảo toàn lịch sử giao dịch cho bài đã hoàn tất
-        if (existing.postStatus == PostStatus.TAKEN || existing.postStatus == PostStatus.EXCHANGED) {
-            return false
+        val index = posts.indexOfFirst { it.postId == postId }
+        if (index < 0) return false
+        val current = posts[index]
+        if (current.ownerId != actingUserId ||
+            current.postStatus !in listOf(PostStatus.PENDING, PostStatus.AVAILABLE, PostStatus.HIDDEN) ||
+            !current.acceptedRequestId.isNullOrBlank()) return false
+        val deleted = current.copy(postStatus = PostStatus.DELETED)
+        posts[index] = deleted
+        for (i in requests.indices) {
+            val request = requests[i]
+            if (request.postId == postId && request.requestStatus == RequestStatus.PENDING) {
+                requests[i] = request.copy(
+                    requestStatus = RequestStatus.REJECTED,
+                    rejectReason = "Bài đăng đã bị tác giả xóa"
+                )
+            }
         }
-        return deletePostInternal(postId)
+        // Preserve favorites and historical requests; public views exclude DELETED.
+        FirebaseSyncManager.syncPost(deleted)
+        return true
     }
 
     @Synchronized

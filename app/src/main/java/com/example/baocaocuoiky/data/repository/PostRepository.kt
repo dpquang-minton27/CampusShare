@@ -62,7 +62,8 @@ class PostRepository {
         if (index == -1) return false
         val oldPost = AppDataStore.posts[index]
         if (oldPost.ownerId != actingUserId) return false
-        if (oldPost.postStatus == PostStatus.TAKEN || oldPost.postStatus == PostStatus.EXCHANGED) {
+        if (oldPost.postStatus in listOf(PostStatus.TAKEN, PostStatus.EXCHANGED, PostStatus.DELETED) ||
+            (oldPost.postStatus == PostStatus.HIDDEN && oldPost.hiddenBy == "ADMIN")) {
             return false
         }
         val normalizedCategoryId = AppDataStore.normalizeCategoryId(post.categoryId) ?: oldPost.categoryId
@@ -80,7 +81,10 @@ class PostRepository {
             imageUrl = coverImage,
             imageUrls = if (cleanImages.isNotEmpty()) cleanImages else listOfNotNull(coverImage.ifBlank { null }),
             postType = post.postType,
-            exchangeNote = post.exchangeNote.trim()
+            exchangeNote = post.exchangeNote.trim(),
+            // A public post requires fresh moderation after editing its content.
+            postStatus = if (oldPost.postStatus == PostStatus.AVAILABLE) PostStatus.PENDING else oldPost.postStatus,
+            hiddenFromStatus = if (oldPost.postStatus == PostStatus.HIDDEN) PostStatus.PENDING else oldPost.hiddenFromStatus
         )
         AppDataStore.posts[index] = updated
         FirebaseSyncManager.syncPost(updated)
@@ -116,10 +120,21 @@ class PostRepository {
         FirebaseStorageService.uploadPostImages(ownerUid, postId, rawUris, onComplete)
     }
 
+    /** Legacy synchronous API for offline demo only. */
     fun deletePost(postId: String, actingUserId: String): Boolean {
-        // Chưa có workflow xóa cascade an toàn trong Firebase: chỉ dùng Ẩn bài.
-        if ((BuildConfig.CAMPUSSHARE_BACKEND == "firebase")) return false
+        if (BuildConfig.CAMPUSSHARE_BACKEND == "firebase") return false
         return AppDataStore.deletePostByOwner(postId, actingUserId)
+    }
+
+    /** Confirmed soft delete; Firebase must acknowledge the write before success. */
+    fun deletePostConfirmed(postId: String, actingUserId: String,
+                            onComplete: (Boolean, String?) -> Unit) {
+        if (BuildConfig.CAMPUSSHARE_BACKEND == "firebase") {
+            FirestoreCommandService.softDeletePost(postId, actingUserId, onComplete)
+        } else {
+            val deleted = AppDataStore.deletePostByOwner(postId, actingUserId)
+            onComplete(deleted, if (deleted) null else "Không thể xóa bài này")
+        }
     }
 
     fun hidePost(postId: String, actingUserId: String): Boolean {
@@ -150,7 +165,9 @@ class PostRepository {
 
     fun getFavoritePosts(userId: String): List<Post> {
         val favIds = AppDataStore.getFavoritePostIds(userId)
-        return AppDataStore.posts.filter { favIds.contains(it.postId) }
+        return AppDataStore.posts.filter {
+            favIds.contains(it.postId) && it.postStatus != PostStatus.DELETED
+        }
     }
 
     fun normalizeCategoryId(categoryId: String?): String? {

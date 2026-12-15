@@ -82,11 +82,24 @@ service cloud.firestore {
         && data.imageUrls is list && data.imageUrls.size() <= 3;
     }
     function ownerContentEdit() {
-      return validPostContent(request.resource.data) && changesOnly([
+      let fields = [
         'title', 'description', 'categoryId', 'categoryName',
         'conditionPercent', 'pickupLocation', 'imageUrl', 'imageUrls',
         'postType', 'exchangeNote', 'updatedAt'
-      ]);
+      ];
+      return validPostContent(request.resource.data) && (
+        (resource.data.postStatus == 'PENDING'
+          && request.resource.data.postStatus == 'PENDING'
+          && changesOnly(fields))
+        || (resource.data.postStatus == 'AVAILABLE'
+          && request.resource.data.postStatus == 'PENDING'
+          && changesOnly(fields.concat(['postStatus'])))
+        || (resource.data.postStatus == 'HIDDEN'
+          && resource.data.hiddenBy == 'OWNER'
+          && request.resource.data.postStatus == 'HIDDEN'
+          && request.resource.data.hiddenFromStatus == 'PENDING'
+          && changesOnly(fields.concat(['hiddenFromStatus'])))
+      );
     }
     function ownerHide() {
       return resource.data.postStatus in ['AVAILABLE', 'PENDING']
@@ -103,6 +116,12 @@ service cloud.firestore {
         && request.resource.data.hiddenBy == null
         && request.resource.data.hiddenFromStatus == null
         && changesOnly(['postStatus', 'hiddenBy', 'hiddenFromStatus', 'updatedAt']);
+    }
+    function ownerSoftDelete() {
+      return resource.data.postStatus in ['PENDING', 'AVAILABLE', 'HIDDEN']
+        && resource.data.get('acceptedRequestId', null) == null
+        && request.resource.data.postStatus == 'DELETED'
+        && changesOnly(['postStatus', 'updatedAt']);
     }
 
     match /categories/{categoryId} {
@@ -168,7 +187,7 @@ service cloud.firestore {
       allow create: if active()
         && request.resource.data.postId == postId
         && request.resource.data.ownerId == request.auth.uid
-        && request.resource.data.postStatus in ['AVAILABLE','PENDING']
+        && request.resource.data.postStatus == 'PENDING'
         && request.resource.data.postType in ['GIVE_AWAY','EXCHANGE']
         && request.resource.data.requestCount == 0
         && request.resource.data.acceptedRequestId == null
@@ -185,7 +204,7 @@ service cloud.firestore {
         && !('ownerPhone' in request.resource.data)
         && resource.data.postStatus != 'TAKEN'
         && resource.data.postStatus != 'EXCHANGED'
-        && (ownerContentEdit() || ownerHide() || ownerRestore() || acceptsWinner(postId))
+        && (ownerContentEdit() || ownerHide() || ownerRestore() || ownerSoftDelete() || acceptsWinner(postId))
       ) || (active() && addsRequest(postId));
       // Để an toàn dữ liệu: tạm khóa xóa vật lý từ Android, dùng nút Ẩn bài.
       allow delete: if false;

@@ -98,7 +98,7 @@ class CreatePostViewModel(application: Application) : AndroidViewModel(applicati
                     imageUrl = coverImage,
                     imageUrls = uploadedImages,
                     postType = postType,
-                    postStatus = PostStatus.AVAILABLE,
+                    postStatus = PostStatus.PENDING,
                     exchangeNote = exchangeNote.trim()
                 )
                 postRepository.createPostAndAwardPointsConfirmed(
