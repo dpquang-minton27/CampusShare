@@ -134,8 +134,15 @@ class EditPostViewModel(application: Application) : AndroidViewModel(application
                 imageUrl = urls.firstOrNull().orEmpty()
             )
             postRepository.updatePostConfirmed(finalPost, uid) { success, error ->
-                _saveResult.postValue(if (success) EditPostSaveResult.Success
-                    else EditPostSaveResult.Failure(error ?: "Không lưu được bài đăng"))
+                if (success) {
+                    postRepository.cleanupNewUploadImages(uid, postId,
+                        oldPost.imageUrls.filterNot { it in urls })
+                    _saveResult.postValue(EditPostSaveResult.Success)
+                } else {
+                    postRepository.cleanupNewUploadImages(uid, postId,
+                        urls.filterNot { it in updatedImages })
+                    _saveResult.postValue(EditPostSaveResult.Failure(error ?: "Không lưu được bài đăng"))
+                }
             }
         }
     }

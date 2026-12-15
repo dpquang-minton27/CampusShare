@@ -37,6 +37,7 @@ object FirebaseSyncManager {
     private const val TAG = "FirebaseSyncManager"
 
     const val COL_USERS = "users"
+    const val COL_STUDENT_IDS = "studentIds"
     const val COL_PUBLIC_PROFILES = "publicProfiles"
     const val COL_CATEGORIES = "categories"
     const val COL_POSTS = "posts"
@@ -54,6 +55,12 @@ object FirebaseSyncManager {
     private var authStateListener: FirebaseAuth.AuthStateListener? = null
     private var activeUid: String? = null
     private var activeListenersForAdmin: Boolean? = null
+    @Volatile var postsReady: Boolean = false
+        private set
+    @Volatile var postsLoadError: String? = null
+        private set
+    private var publicPostsInitialized = false
+    private var ownedPostsInitialized = false
     private var publicPostsCache: List<Post> = emptyList()
     private var ownedPostsCache: List<Post> = emptyList()
     private var ownedRequestsCache: List<ExchangeRequest> = emptyList()
@@ -163,6 +170,10 @@ object FirebaseSyncManager {
         ownedContactsCache = emptyMap()
         receivedContactsCache = emptyMap()
         activeListenersForAdmin = null
+        postsReady = false
+        postsLoadError = null
+        publicPostsInitialized = false
+        ownedPostsInitialized = false
         reconciliationInFlight.clear()
         reconciliationDone.clear()
     }
@@ -268,6 +279,11 @@ object FirebaseSyncManager {
             .document(uid)
         val publicProfileRef = db.collection(COL_PUBLIC_PROFILES)
             .document(uid)
+        if (!Regex("[0-9]{8,15}").matches(user.studentId)) {
+            onComplete(false, "MSSV phải gồm 8–15 chữ số")
+            return
+        }
+        val studentIdRef = db.collection(COL_STUDENT_IDS).document(user.studentId)
 
         db.runTransaction { transaction ->
 
@@ -285,6 +301,12 @@ object FirebaseSyncManager {
                 publicProfileRef,
                 publicProfileToMap(user)
             )
+            // Create-only rule on studentIds rejects duplicate student IDs, even across devices.
+            transaction.set(studentIdRef, mapOf(
+                "studentId" to user.studentId,
+                "userId" to uid,
+                "createdAt" to System.currentTimeMillis()
+            ))
 
             Unit
 
@@ -358,6 +380,8 @@ object FirebaseSyncManager {
                     if (err != null || doc == null || !doc.exists()) return@addSnapshotListener
                     val selfUser = documentToUser(doc) ?: return@addSnapshotListener
                     AppDataStore.cacheRemoteUser(selfUser)
+                    // Profile may acquire a phone after the request was accepted.
+                    publishMergedRequests()
                     bumpSyncVersion()
                 }
             listeners += db.collection(COL_PUBLIC_PROFILES)
@@ -387,9 +411,16 @@ object FirebaseSyncManager {
             listeners += db.collection(COL_POSTS)
                 .orderBy("createdAt", Query.Direction.DESCENDING)
                 .addSnapshotListener { snap, err ->
-                    if (err != null || snap == null) return@addSnapshotListener
+                    if (err != null) {
+                        postsLoadError = err.message ?: "Không tải được bài đăng quản trị"
+                        bumpSyncVersion()
+                        return@addSnapshotListener
+                    }
+                    if (snap == null) return@addSnapshotListener
                     val remotePosts = snap.documents.mapNotNull { documentToPost(it) }
                     AppDataStore.replacePostsFromRemote(remotePosts)
+                    postsReady = true
+                    postsLoadError = null
                     bumpSyncVersion()
                 }
         } else {
@@ -398,9 +429,12 @@ object FirebaseSyncManager {
                 .addSnapshotListener { snap, err ->
                     if (err != null) {
                         Log.w(TAG, "Public posts listener lỗi", err)
+                        postsLoadError = err.message ?: "Không tải được bài công khai"
+                        bumpSyncVersion()
                         return@addSnapshotListener
                     }
                     if (snap == null) return@addSnapshotListener
+                    publicPostsInitialized = true
                     publicPostsCache = snap.documents.mapNotNull { documentToPost(it) }
                     publishMergedPosts()
                 }
@@ -410,9 +444,12 @@ object FirebaseSyncManager {
                 .addSnapshotListener { snap, err ->
                     if (err != null) {
                         Log.w(TAG, "Owned posts listener lỗi", err)
+                        postsLoadError = err.message ?: "Không tải được bài của tôi"
+                        bumpSyncVersion()
                         return@addSnapshotListener
                     }
                     if (snap == null) return@addSnapshotListener
+                    ownedPostsInitialized = true
                     ownedPostsCache = snap.documents.mapNotNull { documentToPost(it) }
                     publishMergedPosts()
                 }
@@ -553,6 +590,10 @@ object FirebaseSyncManager {
     )
 
     private fun publishMergedPosts() {
+        if (publicPostsInitialized && ownedPostsInitialized) {
+            postsReady = true
+            postsLoadError = null
+        }
         val merged = (publicPostsCache + ownedPostsCache)
             .associateBy { it.postId }
             .values
@@ -566,7 +607,7 @@ object FirebaseSyncManager {
                 it.ownerId == uid && it.postStatus in listOf(PostStatus.TAKEN, PostStatus.EXCHANGED)
                     && !it.acceptedRequestId.isNullOrBlank()
             }.forEach { post ->
-                val key = post.postId
+                val key = "ACCEPTED:" + post.postId
                 if (key !in reconciliationInFlight && key !in reconciliationDone) {
                     reconciliationInFlight.add(key)
                     FirestoreCommandService.retryReconcileAcceptedPost(
@@ -577,6 +618,18 @@ object FirebaseSyncManager {
                     }
                 }
             }
+            // A delete commits the tombstone first. Cleanup may have failed on a prior run.
+            merged.filter { it.ownerId == uid && it.postStatus == PostStatus.DELETED }
+                .forEach { post ->
+                    val key = "DELETED:" + post.postId
+                    if (key !in reconciliationInFlight && key !in reconciliationDone) {
+                        reconciliationInFlight.add(key)
+                        FirestoreCommandService.retryReconcileDeletedPost(post.postId, uid) { ok ->
+                            reconciliationInFlight.remove(key)
+                            if (ok) reconciliationDone.add(key)
+                        }
+                    }
+                }
         }
     }
 
@@ -624,6 +677,7 @@ object FirebaseSyncManager {
             requesterPhone = doc.getString("requesterPhone").orEmpty(),
             message = doc.getString("message").orEmpty(),
             requestStatus = doc.getString("requestStatus") ?: RequestStatus.PENDING,
+            contactShareConsent = doc.getBoolean("contactShareConsent") == true,
             rejectReason = doc.getString("rejectReason").orEmpty(),
             createdAt = doc.getLong("createdAt") ?: System.currentTimeMillis()
         )
@@ -643,7 +697,8 @@ object FirebaseSyncManager {
                 it.first.userId == uid
             }?.first
             if (me != null && me.phone.isNotBlank()) {
-                merged.filter { it.requesterId == uid && it.requestStatus == RequestStatus.ACCEPTED }
+                merged.filter { it.requesterId == uid
+                    && it.requestStatus == RequestStatus.ACCEPTED && it.contactShareConsent }
                     .forEach { req ->
                         val shared = receivedContactsCache[req.requestId]
                         if (shared?.get("requesterPhone") != me.phone
@@ -800,6 +855,20 @@ object FirebaseSyncManager {
                 SetOptions.merge()
             )
             .addOnFailureListener { e -> Log.w(TAG, "removeFavoriteRemote lỗi: ${e.message}") }
+    }
+
+    fun updateFavoriteConfirmed(userId: String, postId: String, add: Boolean,
+                                onComplete: (Boolean, String?) -> Unit) {
+        if (FirebaseAuthService.getCurrentUid() != userId || firestore == null) {
+            onComplete(false, "Phiên Firebase không hợp lệ")
+            return
+        }
+        val operation = if (add) FieldValue.arrayUnion(postId) else FieldValue.arrayRemove(postId)
+        firestore!!.collection(COL_FAVORITES).document(userId)
+            .set(mapOf("userId" to userId, "postIds" to operation,
+                "updatedAt" to System.currentTimeMillis()), SetOptions.merge())
+            .addOnSuccessListener { onComplete(true, null) }
+            .addOnFailureListener { onComplete(false, it.message ?: "Không đồng bộ được yêu thích") }
     }
 
     fun syncFavorites(userId: String, postIds: Set<String>) {

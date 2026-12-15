@@ -9,6 +9,8 @@ import com.example.baocaocuoiky.data.model.User
 import com.example.baocaocuoiky.data.repository.PostRepository
 import com.example.baocaocuoiky.data.repository.SessionRepository
 import com.example.baocaocuoiky.data.repository.UserRepository
+import com.example.baocaocuoiky.data.remote.FirebaseSyncManager
+import com.example.baocaocuoiky.BuildConfig
 
 data class PostWithOwner(
     val post: Post,
@@ -23,9 +25,14 @@ class AdminPostDetailViewModel(application: Application) : AndroidViewModel(appl
 
     private val _postWithOwner = MutableLiveData<PostWithOwner?>()
     val postWithOwner: LiveData<PostWithOwner?> = _postWithOwner
+    val syncVersion: LiveData<Long> = postRepository.syncVersion
+    fun waitingForPosts(): Boolean =
+        BuildConfig.CAMPUSSHARE_BACKEND == "firebase" &&
+            !FirebaseSyncManager.postsReady && FirebaseSyncManager.postsLoadError == null
 
     fun loadPost(postId: String) {
         val post = postRepository.getPostById(postId)
+        if (post == null && waitingForPosts()) return
         val owner = post?.let { userRepository.getUserById(it.ownerId) }
         _postWithOwner.value = if (post != null) PostWithOwner(post, owner) else null
     }

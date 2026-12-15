@@ -26,6 +26,15 @@ class CampusShareMvvmUnitTest {
     private val requestRepository = RequestRepository()
     private val userRepository = UserRepository()
 
+    private fun purgeTestFixture(postId: String) {
+        // Test-only data removal; production admin moderation must not erase history.
+        AppDataStore.posts.removeAll { it.postId == postId }
+        AppDataStore.requests.removeAll { it.postId == postId }
+        AppDataStore.registeredAccounts.forEach { (user, _) ->
+            AppDataStore.removeFavorite(user.userId, postId)
+        }
+    }
+
     // --- 1. SearchViewModel 6 core test cases from MVVM plan ---
 
     @Test
@@ -158,7 +167,7 @@ class CampusShareMvvmUnitTest {
             assertEquals("https://example.com/new.jpg", reloaded.imageUrl)
             assertEquals(2, reloaded.imageUrls.size)
         } finally {
-            postRepository.adminDeletePost(testPostId, actingAdminId = "admin1")
+            purgeTestFixture(testPostId)
         }
     }
 
@@ -221,7 +230,7 @@ class CampusShareMvvmUnitTest {
             assertFalse(requestRepository.acceptRequest(testPostId, req2.requestId, actingUserId = "u1"))
             assertEquals(initialPoints + 20, userRepository.getUserById("u1")!!.greenPoints)
         } finally {
-            postRepository.adminDeletePost(testPostId, actingAdminId = "admin1")
+            purgeTestFixture(testPostId)
             // Restore u1 greenPoints
             AppDataStore.updateUser(userRepository.getUserById("u1")!!.copy(greenPoints = initialPoints))
         }
@@ -265,7 +274,7 @@ class CampusShareMvvmUnitTest {
             assertFalse(postRepository.updatePost(post.copy(title = "Hack"), actingUserId = ""))
             assertFalse(postRepository.deletePost(testPostId, actingUserId = ""))
         } finally {
-            postRepository.adminDeletePost(testPostId, actingAdminId = "admin1")
+            purgeTestFixture(testPostId)
         }
     }
 
@@ -349,7 +358,7 @@ class CampusShareMvvmUnitTest {
             assertNull(postRepository.createPostAndAwardPoints(lockedPost, actingUserId = "u_locked"))
             assertNull(postRepository.getPostById("p_unit_locked_1"))
         } finally {
-            postRepository.adminDeletePost(newPostId, actingAdminId = "admin1")
+            purgeTestFixture(newPostId)
             AppDataStore.updateUser(userRepository.getUserById("u1")!!.copy(greenPoints = initialPoints))
         }
     }
@@ -406,7 +415,7 @@ class CampusShareMvvmUnitTest {
             // Cannot lock another ADMIN
             assertNull(userRepository.toggleLockUser("admin1", actingAdminId = "admin1"))
         } finally {
-            postRepository.adminDeletePost(pendingId, actingAdminId = "admin1")
+            purgeTestFixture(pendingId)
         }
     }
 
@@ -443,7 +452,7 @@ class CampusShareMvvmUnitTest {
             assertFalse(postRepository.restorePost("p_demo_2", actingUserId = "u3"))
             assertEquals(PostStatus.TAKEN, postRepository.getPostById("p_demo_2")?.postStatus)
         } finally {
-            postRepository.adminDeletePost(testPostId, actingAdminId = "admin1")
+            purgeTestFixture(testPostId)
         }
     }
 
@@ -479,7 +488,7 @@ class CampusShareMvvmUnitTest {
             assertFalse(postRepository.restorePost(pendingPostId, actingUserId = "u1"))
             assertEquals(PostStatus.HIDDEN, postRepository.getPostById(pendingPostId)?.postStatus)
         } finally {
-            postRepository.adminDeletePost(pendingPostId, actingAdminId = "admin1")
+            purgeTestFixture(pendingPostId)
         }
     }
 
@@ -523,7 +532,7 @@ class CampusShareMvvmUnitTest {
             assertFalse(postRepository.deletePost("p_demo_2", actingUserId = "u3"))
             assertNotNull(postRepository.getPostById("p_demo_2"))
         } finally {
-            postRepository.adminDeletePost(testPostId, actingAdminId = "admin1")
+            purgeTestFixture(testPostId)
         }
     }
 
@@ -558,7 +567,7 @@ class CampusShareMvvmUnitTest {
             assertFalse(postRepository.toggleFavorite("u1", "p_does_not_exist_999"))
             assertFalse(postRepository.isFavorite("u1", "p_does_not_exist_999"))
         } finally {
-            postRepository.adminDeletePost(dupId, actingAdminId = "admin1")
+            purgeTestFixture(dupId)
             AppDataStore.updateUser(userRepository.getUserById("u1")!!.copy(greenPoints = initialPoints))
         }
     }
@@ -601,7 +610,7 @@ class CampusShareMvvmUnitTest {
             assertFalse(com.example.baocaocuoiky.data.remote.FirebaseStorageService.isRemoteUrl("content://media/picker/0/1"))
             assertFalse(com.example.baocaocuoiky.data.remote.FirebaseStorageService.isRemoteUrl("file:///data/user/0/cache/a.jpg"))
         } finally {
-            postRepository.adminDeletePost(postId, actingAdminId = "admin1")
+            purgeTestFixture(postId)
             AppDataStore.updateUser(userRepository.getUserById("u1")!!.copy(greenPoints = initialPoints))
         }
     }
@@ -619,7 +628,7 @@ class CampusShareMvvmUnitTest {
             assertFalse(postRepository.deletePost(id, actingUserId = "u1"))
             assertFalse(postRepository.updatePost(post.copy(title = "Restore"), actingUserId = "u1"))
         } finally {
-            postRepository.adminDeletePost(id, actingAdminId = "admin1")
+            purgeTestFixture(id)
         }
     }
 
@@ -633,7 +642,7 @@ class CampusShareMvvmUnitTest {
             assertTrue(postRepository.updatePost(post.copy(title = "Updated post"), actingUserId = "u1"))
             assertEquals(PostStatus.PENDING, postRepository.getPostById(id)?.postStatus)
         } finally {
-            postRepository.adminDeletePost(id, actingAdminId = "admin1")
+            purgeTestFixture(id)
         }
     }
 }

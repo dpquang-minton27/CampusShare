@@ -137,9 +137,9 @@ class UserRepository {
                         // FB-08: Gửi email xác minh tài khoản sinh viên trước khi đăng xuất
                         FirebaseAuthService.sendEmailVerification { sent, error ->
                             FirebaseAuthService.signOut()
-                            onComplete(sent,
-                                if (sent) null else "Tài khoản đã tạo, nhưng chưa gửi được email xác minh. " +
-                                    "Liên hệ quản trị hoặc thử gửi lại. ${error.orEmpty()}")
+                            onComplete(true,
+                                if (sent) null else "Tài khoản đã được tạo nhưng chưa gửi được thư xác minh. " +
+                                    "Hãy đăng nhập để gửi lại email xác minh. ${error.orEmpty()}")
                         }
                     }
                 }

@@ -63,14 +63,12 @@ class PostRequestsViewModel(application: Application) : AndroidViewModel(applica
                 ))
                 return@acceptRequestConfirmed
             }
-            val requester = userRepository.getUserById(req.requesterId)
-            val zaloPhone = requester?.zaloPhone?.ifBlank { requester.phone }
-                ?.ifBlank { req.requesterPhone }
-                ?: req.requesterPhone.ifBlank { "Chưa cập nhật" }
+            // The requester supplies their contact ONLY after this transaction.
+            // Public profiles and Request snapshots are not an authoritative phone source.
             _actionResult.postValue(PostRequestActionResult.AcceptSuccess(
                 postTitle = postRepository.getPostById(postId)?.title ?: "món đồ",
                 requesterName = req.requesterName,
-                zaloPhone = zaloPhone
+                zaloPhone = "Xem trong mục Liên hệ sau khi người nhận cung cấp"
             ))
         }
     }

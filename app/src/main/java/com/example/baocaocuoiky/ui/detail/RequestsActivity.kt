@@ -119,7 +119,7 @@ class RequestsActivity : AppCompatActivity() {
     private fun confirmAccept(req: ExchangeRequest) {
         AlertDialog.Builder(this)
             .setTitle("Chấp nhận người nhận này?")
-            .setMessage("Hệ thống sẽ chốt giao dịch cho ${req.requesterName}, tự động từ chối các yêu cầu còn lại và cộng cho bạn +20 Điểm Sống Xanh.")
+            .setMessage("Hệ thống sẽ chốt giao dịch cho ${req.requesterName}, từ chối các yêu cầu còn lại và cộng +20 Điểm Sống Xanh. Thông tin liên hệ của bạn sẽ được chia sẻ với người nhận.")
             .setNegativeButton("Quay lại", null)
             .setPositiveButton("Đồng ý") { _, _ ->
                 viewModel.acceptRequest(req.postId, req.requestId)

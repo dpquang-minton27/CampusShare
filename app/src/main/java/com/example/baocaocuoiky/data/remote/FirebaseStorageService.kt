@@ -68,6 +68,9 @@ object FirebaseStorageService {
                 if (remaining <= 0 && !finished) {
                     finished = true
                     if (failedCount > 0) {
+                        // Keep already-committed remote media; remove only this attempt's uploads.
+                        cleanupPostImages(ownerUid, postId,
+                            resolved.filterNotNull().filterNot { it in rawUris })
                         onComplete(
                             emptyList(),
                             "Tải lên $failedCount ảnh thất bại (${firstError ?: "lỗi kết nối"}). " +
@@ -117,6 +120,21 @@ object FirebaseStorageService {
                         if (firstError == null) firstError = e.message
                     }
                     markDone()
+                }
+        }
+    }
+
+    /** Delete only files owned by this user and located below this post prefix. */
+    fun cleanupPostImages(ownerUid: String, postId: String, urls: List<String>) {
+        if (BuildConfig.CAMPUSSHARE_BACKEND != "firebase" ||
+            FirebaseAuthService.getCurrentUid() != ownerUid) return
+        val storage = runCatching { FirebaseStorage.getInstance() }.getOrNull() ?: return
+        val prefix = "posts/$ownerUid/$postId/"
+        urls.distinct().filter(::isRemoteUrl).forEach { url ->
+            runCatching { storage.getReferenceFromUrl(url) }.getOrNull()
+                ?.takeIf { it.path.removePrefix("/").startsWith(prefix) }
+                ?.delete()?.addOnFailureListener { e ->
+                    Log.w(TAG, "Dọn ảnh tạm thất bại: ${e.message}")
                 }
         }
     }

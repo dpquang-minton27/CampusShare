@@ -21,3 +21,7 @@ build*.txt
 
 # CampusShare local patch backups
 .campusshare_patch_backup/
+/CampusShare_fix_*.patch
+/CampusShare_CS01-CS16_*.patch
+/.idea/appInsightsSettings.xml
+/app/google-services.json

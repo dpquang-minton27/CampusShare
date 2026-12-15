@@ -24,6 +24,10 @@ class CreatePostViewModel(application: Application) : AndroidViewModel(applicati
 
     private val _createResult = MutableLiveData<CreatePostResult>()
     val createResult: LiveData<CreatePostResult> = _createResult
+    private val _isSubmitting = MutableLiveData(false)
+    val isSubmitting: LiveData<Boolean> = _isSubmitting
+    private var inFlight = false
+    private var draftPostId: String? = null
 
     private val _editingPost = MutableLiveData<Post?>()
     val editingPost: LiveData<Post?> = _editingPost
@@ -46,6 +50,7 @@ class CreatePostViewModel(application: Application) : AndroidViewModel(applicati
         conditionValue: Int,
         imageUrls: List<String>
     ) {
+        if (inFlight) return
         val currentUser = sessionRepository.getCurrentUser()
         if (currentUser == null) {
             _createResult.value = CreatePostResult.Error("Vui lòng đăng nhập để đăng tin.")
@@ -73,12 +78,22 @@ class CreatePostViewModel(application: Application) : AndroidViewModel(applicati
         val finalImages = imageUrls.take(3).ifEmpty {
             listOf("https://images.unsplash.com/photo-1516979187457-637abb4f9353?w=600")
         }
-        val targetPostId = editingPostId ?: "p_${UUID.randomUUID()}"
+        val targetPostId = editingPostId ?: (draftPostId ?: "p_${UUID.randomUUID()}".also {
+            draftPostId = it
+        })
+        inFlight = true
+        _isSubmitting.value = true
+        fun finishSubmission(result: CreatePostResult) {
+            inFlight = false
+            _isSubmitting.postValue(false)
+            if (result is CreatePostResult.Success && editingPostId == null) draftPostId = null
+            _createResult.postValue(result)
+        }
 
         // Nếu Firebase Storage đang hoạt động, tải ảnh lên Cloud Storage trước; không lưu URI local nếu upload lỗi
         postRepository.uploadPostImages(currentUser.userId, targetPostId, finalImages) { uploadedImages, uploadError ->
             if (uploadError != null) {
-                _createResult.postValue(CreatePostResult.Error(uploadError))
+                finishSubmission(CreatePostResult.Error(uploadError))
                 return@uploadPostImages
             }
             val coverImage = uploadedImages.firstOrNull() ?: finalImages.first()
@@ -106,9 +121,11 @@ class CreatePostViewModel(application: Application) : AndroidViewModel(applicati
                     currentUser.userId
                 ) { newPoints, error ->
                     if (newPoints != null) {
-                        _createResult.postValue(CreatePostResult.Success(newPoints))
+                        finishSubmission(CreatePostResult.Success(newPoints))
                     } else {
-                        _createResult.postValue(CreatePostResult.Error(
+                        postRepository.cleanupNewUploadImages(currentUser.userId, targetPostId,
+                            uploadedImages.filterNot { it in finalImages })
+                        finishSubmission(CreatePostResult.Error(
                             error ?: "Không thể tạo bài trên Firestore. Vui lòng thử lại."
                         ))
                     }
@@ -116,7 +133,9 @@ class CreatePostViewModel(application: Application) : AndroidViewModel(applicati
             } else {
                 val existing = postRepository.getPostById(editingPostId)
                 if (existing == null) {
-                    _createResult.postValue(CreatePostResult.Error("Không tìm thấy bài đăng để cập nhật."))
+                    postRepository.cleanupNewUploadImages(currentUser.userId, targetPostId,
+                        uploadedImages.filterNot { it in finalImages })
+                    finishSubmission(CreatePostResult.Error("Không tìm thấy bài đăng để cập nhật."))
                     return@uploadPostImages
                 }
                 val updated = existing.copy(
@@ -133,9 +152,13 @@ class CreatePostViewModel(application: Application) : AndroidViewModel(applicati
                 )
                 postRepository.updatePostConfirmed(updated, currentUser.userId) { saved, error ->
                     if (saved) {
-                        _createResult.postValue(CreatePostResult.Success(currentUser.greenPoints))
+                        postRepository.cleanupNewUploadImages(currentUser.userId, targetPostId,
+                            existing.imageUrls.filterNot { it in uploadedImages })
+                        finishSubmission(CreatePostResult.Success(currentUser.greenPoints))
                     } else {
-                        _createResult.postValue(CreatePostResult.Error(
+                        postRepository.cleanupNewUploadImages(currentUser.userId, targetPostId,
+                            uploadedImages.filterNot { it in finalImages })
+                        finishSubmission(CreatePostResult.Error(
                             error ?: "Không thể cập nhật bài đăng trên Firestore."
                         ))
                     }

@@ -53,6 +53,19 @@ class PostDetailActivity : AppCompatActivity() {
         pendingAutoRequest = savedInstanceState == null &&
             intent.getBooleanExtra(EXTRA_OPEN_REQUEST_DIALOG, false)
 
+        // Do not treat a cold Firestore cache as a deleted post.
+        viewModel.isLoadingPost.observe(this) { loading ->
+            if (loading) {
+                binding.btnPrimaryAction.isEnabled = false
+                binding.btnPrimaryAction.text = "Đang tải bài đăng..."
+            }
+        }
+        viewModel.loadError.observe(this) { error ->
+            if (!error.isNullOrBlank() && !isFinishing) {
+                Toast.makeText(this, error, Toast.LENGTH_LONG).show()
+                finish()
+            }
+        }
         // Setup observers
         viewModel.uiState.observe(this) { state ->
             if (state == null) {
@@ -75,12 +88,17 @@ class PostDetailActivity : AppCompatActivity() {
         binding.btnBack.setOnClickListener { finish() }
         binding.btnShare.setOnClickListener { sharePost() }
         binding.btnFavorite.setOnClickListener {
-            val isFav = viewModel.toggleFavorite(postId) ?: return@setOnClickListener
-            Toast.makeText(
-                this,
-                if (isFav) "Đã lưu vào danh sách yêu thích" else "Đã bỏ yêu thích",
-                Toast.LENGTH_SHORT
-            ).show()
+            binding.btnFavorite.isEnabled = false
+            viewModel.toggleFavoriteConfirmed(postId) { isFav, error ->
+                if (isFinishing || isDestroyed) return@toggleFavoriteConfirmed
+                runOnUiThread {
+                    binding.btnFavorite.isEnabled = true
+                    Toast.makeText(this,
+                        if (isFav == null) (error ?: "Không đồng bộ được yêu thích")
+                        else if (isFav) "Đã lưu vào danh sách yêu thích"
+                        else "Đã bỏ yêu thích", Toast.LENGTH_SHORT).show()
+                }
+            }
         }
         // Simple multi-image fallback without adding a new ViewPager dependency.
         binding.imgPostDetail.setOnClickListener {
@@ -147,7 +165,10 @@ class PostDetailActivity : AppCompatActivity() {
             PostStatus.AVAILABLE -> "AVAILABLE (C\u00d2N \u0110\u1ed2)"
             PostStatus.TAKEN -> "TAKEN (\u0110\u00c3 CHO)"
             PostStatus.EXCHANGED -> "EXCHANGED (\u0110\u00c3 TRAO)"
-            else -> "HIDDEN (\u0110\u00c3 \u1ea8N)"
+            PostStatus.PENDING -> "PENDING (CHỜ DUYỆT)"
+            PostStatus.HIDDEN -> "HIDDEN (\u0110\u00c3 \u1ea8N)"
+            PostStatus.DELETED -> "DELETED (ĐÃ XÓA)"
+            else -> "TRẠNG THÁI KHÔNG HỢP LỆ"
         }
         val available = post.postStatus == PostStatus.AVAILABLE
         binding.tvStatusBadge.setTextColor(ContextCompat.getColor(
@@ -294,7 +315,7 @@ class PostDetailActivity : AppCompatActivity() {
                     }
                     RequestStatus.REJECTED -> {
                         binding.tvRequestStatusBanner.text =
-                            "R\u1ea5t ti\u1ebfc, m\u00f3n \u0111\u1ed3 \u0111\u00e3 \u0111\u01b0\u1ee3c trao cho b\u1ea1n kh\u00e1c."
+                            myRequest.rejectReason.ifBlank { "Chủ bài đã từ chối yêu cầu của bạn." }
                         binding.btnPrimaryAction.isEnabled = false
                         binding.btnPrimaryAction.text = "KH\u00d4NG \u0110\u01af\u1ee2C CH\u1eccN"
                     }
@@ -334,19 +355,25 @@ class PostDetailActivity : AppCompatActivity() {
         dialog.setOnShowListener {
             val positiveBtn = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
             positiveBtn.isEnabled = false
+            fun updateSendEnabled() {
+                val len = dialogBinding.edtRequestMessage.text?.toString()?.trim()?.length ?: 0
+                positiveBtn.isEnabled = len in 1..200 && dialogBinding.cbContactConsent.isChecked
+            }
+            dialogBinding.cbContactConsent.setOnCheckedChangeListener { _, _ -> updateSendEnabled() }
             dialogBinding.edtRequestMessage.addTextChangedListener(object : TextWatcher {
                 override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
                 override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
                     val len = s?.toString()?.trim()?.length ?: 0
                     dialogBinding.tvCharCount.text = "$len/200"
-                    positiveBtn.isEnabled = len in 1..200
+                    updateSendEnabled()
                 }
                 override fun afterTextChanged(s: Editable?) = Unit
             })
             positiveBtn.setOnClickListener {
                 val msg = dialogBinding.edtRequestMessage.text.toString().trim()
                 positiveBtn.isEnabled = false
-                viewModel.sendRequestConfirmed(post.postId, msg) { sent, error ->
+                viewModel.sendRequestConfirmed(post.postId, msg,
+                    dialogBinding.cbContactConsent.isChecked) { sent, error ->
                     if (isFinishing || isDestroyed) return@sendRequestConfirmed
                     runOnUiThread {
                         positiveBtn.isEnabled = true

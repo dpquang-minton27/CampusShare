@@ -30,7 +30,13 @@ class CreatePostActivity : AppCompatActivity() {
         ActivityResultContracts.PickMultipleVisualMedia(3)
     ) { uris ->
         if (uris.isNotEmpty()) {
-            selectedImageUris = uris.take(3).map { it.toString() }.toMutableList()
+            selectedImageUris = uris.take(3).map { uri ->
+                runCatching {
+                    contentResolver.takePersistableUriPermission(
+                        uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                uri.toString()
+            }.toMutableList()
             refreshImagePreviews()
         }
     }
@@ -39,13 +45,17 @@ class CreatePostActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         binding = ActivityCreatePostBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        selectedImageUris = savedInstanceState?.getStringArrayList("cs_create_images")
+            ?.toMutableList() ?: mutableListOf()
+        conditionValue = savedInstanceState?.getInt("cs_create_condition", 85) ?: 85
         KeyboardInsetsHelper.apply(window, binding.root)
 
         editingPostId = intent.getStringExtra("EXTRA_POST_ID")
         
         // Setup observers
         viewModel.editingPost.observe(this) { post ->
-            post?.let { loadExistingPostUI(it) }
+            // Do not overwrite unsaved form fields restored by Android after rotation.
+            if (savedInstanceState == null) post?.let { loadExistingPostUI(it) }
         }
         
         viewModel.createResult.observe(this) { result ->
@@ -92,6 +102,7 @@ class CreatePostActivity : AppCompatActivity() {
             refreshGiveAwayCheck()
         }
         refreshGiveAwayCheck()
+        if (savedInstanceState != null) refreshImagePreviews()
 
         binding.sliderPostCondition.addOnChangeListener { _, value, _ ->
             conditionValue = value.toInt()
@@ -99,6 +110,9 @@ class CreatePostActivity : AppCompatActivity() {
         }
         updateConditionLabel()
 
+        viewModel.isSubmitting.observe(this) { submitting ->
+            binding.btnSubmitPost.isEnabled = !submitting
+        }
         binding.btnSubmitPost.setOnClickListener { savePost() }
     }
 
@@ -199,6 +213,12 @@ class CreatePostActivity : AppCompatActivity() {
             conditionValue = conditionValue,
             imageUrls = images
         )
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putStringArrayList("cs_create_images", ArrayList(selectedImageUris))
+        outState.putInt("cs_create_condition", conditionValue)
+        super.onSaveInstanceState(outState)
     }
 
     private companion object {

@@ -120,7 +120,7 @@ test('FireStore Rules: deny abuse and accept valid three-step workflow', async (
         requestId:'req_p_test_u2',postId:'p_test',ownerId:'u1',ownerName:'u1',
         requesterId:'u2',requesterName:'u2',requesterStudentId:'u2-msv',
         requesterClass:'K25',postTitle:'Test post',postImageUrl:'',pickupLocation:'Trường',
-        message:'Em xin nhận sách',requestStatus:'PENDING',rejectReason:'',createdAt:now,updatedAt:now
+        message:'Em xin nhận sách',contactShareConsent:true,requestStatus:'PENDING',rejectReason:'',createdAt:now,updatedAt:now
       });
       tx.update(ref,{requestCount:increment(1),updatedAt:now});
     }));

@@ -16,7 +16,7 @@
 - **Kiến trúc:** **MVVM (Model – View – ViewModel) + Repository Pattern** với luồng dữ liệu một chiều:
   `UI (Activity / Fragment / Adapter) → ViewModel (LiveData) → Repository → Local Data Source`
 - **Giao diện:** Material Design 3, XML Layout, **View Binding 100%** (không sử dụng `findViewById`), Glide 4.16.0.
-- **Lưu trữ dữ liệu & Đồng bộ nhiều thiết bị (Phương án B):** Tích hợp **Firebase Authentication + Cloud Firestore (bật Offline Persistence + Realtime Sync) + Firebase Storage** (`data/remote/`), đồng thời giữ fallback cục bộ (`AppDataStore` + `SharedPreferences`) để ứng dụng vẫn build và chạy mượt ngay cả khi chưa gắn `app/google-services.json`. Kèm bộ Security Rules (`docs/firebase/firestore.rules`, `docs/firebase/storage.rules`, `docs/firebase/FIREBASE_SETUP.md`) và lược đồ SQL tham chiếu (`docs/database/schema.sql`, `docs/database/seed.sql`).
+- **Lưu trữ dữ liệu & Đồng bộ nhiều thiết bị (Phương án B):** Tích hợp **Firebase Authentication + Cloud Firestore (bật Offline Persistence + Realtime Sync) + Firebase Storage** (`data/remote/`), đồng thời hỗ trợ chế độ demo Local (`AppDataStore` + `SharedPreferences`) **chỉ khi chọn tường minh** `-PcampusshareBackend=local`; build Firebase mặc định yêu cầu `app/google-services.json`. Kèm bộ Security Rules (`docs/firebase/firestore.rules`, `docs/firebase/storage.rules`, `docs/firebase/FIREBASE_SETUP.md`) và lược đồ SQL tham chiếu (`docs/database/schema.sql`, `docs/database/seed.sql`).
 - **Gói mã nguồn chính (`com.example.baocaocuoiky`):**
   - `data/model`: `User`, `Post` (`PostType`, `PostStatus`), `ExchangeRequest` (`RequestStatus`, `ContactInfo`)
   - `data/local`: `AppDataStore`, `SessionManager`, `ProfileLocalStore`
@@ -40,13 +40,16 @@
 ### Các bước chạy trên Android Studio
 1. Giải nén thư mục mã nguồn (hoặc `git clone -b merge-baocaocuoiky https://github.com/dpquang-minton27/CampusShare.git`).
 2. Mở Android Studio → chọn **File → Open** → chọn thư mục dự án chứa tệp `settings.gradle.kts`.
-3. *(Tùy chọn để bật đồng bộ Firebase nhiều thiết bị)* Chép tệp `google-services.json` từ Firebase Console vào `app/google-services.json` theo hướng dẫn tại `docs/firebase/FIREBASE_SETUP.md`.
+3. Mặc định Gradle chọn Firebase: chép tệp `google-services.json` từ Firebase Console vào `app/google-services.json`. Muốn chạy không có Firebase, chọn `-PcampusshareBackend=local` cho bản Debug theo `docs/firebase/FIREBASE_SETUP.md`.
 4. Chờ **Gradle Sync** hoàn tất, chọn máy ảo Emulator (hoặc thiết bị Android qua USB Debugging) và nhấn **Run ▶**.
 
 ### Các lệnh Gradle (Windows PowerShell)
 ```powershell
-# Biên dịch APK Debug và chạy toàn bộ 22 ca kiểm thử đơn vị nghiệp vụ JUnit 4
-.\gradlew.bat :app:assembleDebug :app:testDebugUnitTest
+# Firebase (mặc định, cần app/google-services.json và Rules đã triển khai)
+.\gradlew.bat :app:assembleDebug :app:testDebugUnitTest -PcampusshareBackend=firebase
+
+# Demo Local (không cần google-services.json, chỉ dùng Debug)
+.\gradlew.bat :app:assembleDebug :app:testDebugUnitTest -PcampusshareBackend=local
 
 # Đóng gói tệp Android App Bundle (.aab) bản Debug
 .\gradlew.bat :app:bundleDebug
@@ -57,6 +60,8 @@
 ---
 
 ## 3. Tài khoản Demo tích hợp sẵn (Student & Admin)
+
+**Chỉ dùng các tài khoản dưới đây khi build Local Demo.** Firebase Authentication không tự có các tài khoản mẫu này; phải tạo người dùng đúng UID tương ứng trong Firebase Auth và `users/{uid}` trước khi đăng nhập. Không dùng mật khẩu demo cho môi trường thật.
 
 | Vai trò | Email đăng nhập | Mật khẩu | Ghi chú kiểm thử |
 | :--- | :--- | :--- | :--- |

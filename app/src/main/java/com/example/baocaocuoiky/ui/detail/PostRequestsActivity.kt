@@ -126,7 +126,13 @@ class PostRequestsActivity : AppCompatActivity() {
     }
 
     private fun confirmAccept(req: ExchangeRequest) {
-        viewModel.acceptRequest(postId, req)
+        AlertDialog.Builder(this)
+            .setTitle("Chấp nhận yêu cầu?")
+            .setMessage("Sau khi chốt giao dịch, số liên hệ của bạn sẽ được chia sẻ với " +
+                "người nhận và bạn sẽ nhận +20 Điểm Sống Xanh. Tiếp tục?")
+            .setNegativeButton("Hủy", null)
+            .setPositiveButton("Đồng ý") { _, _ -> viewModel.acceptRequest(postId, req) }
+            .show()
     }
 
     private fun showAcceptSuccessDialog(
@@ -140,7 +146,7 @@ class PostRequestsActivity : AppCompatActivity() {
         dialogBinding.tvSuccessBody.text =
             "Bạn đã chấp nhận yêu cầu của $requesterName. Trạng thái bài đăng \"$postTitle\" đã tự động cập nhật sang ĐÃ HOÀN TẤT (+20 Điểm Sống Xanh)"
         dialogBinding.tvZaloNotice.text =
-            "Số Zalo của bạn $shortName: $zaloPhone\nHãy liên hệ để hẹn thời gian, địa điểm bàn giao đồ nhé!"
+            "Thông tin liên hệ của bạn $shortName: $zaloPhone\nHãy liên hệ để hẹn thời gian, địa điểm bàn giao đồ nhé!"
 
         val dialog = AlertDialog.Builder(this)
             .setView(dialogBinding.root)

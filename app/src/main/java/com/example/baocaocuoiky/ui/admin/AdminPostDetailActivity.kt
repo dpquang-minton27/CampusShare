@@ -32,7 +32,8 @@ class AdminPostDetailActivity : AppCompatActivity() {
         binding.btnBack.setOnClickListener { finish() }
 
         viewModel.loadPost(postId)
-        
+        viewModel.syncVersion.observe(this) { viewModel.loadPost(postId) }
+
         viewModel.postWithOwner.observe(this) { data ->
             if (data == null) {
                 finish()

@@ -24,7 +24,7 @@ firebase deploy --only firestore:rules,firestore:indexes,storage
    - `com.example.baocaocuoiky`
 3. Tải file `google-services.json` và chép vào đúng đường dẫn:
    - `app/google-services.json`
-   *(File `app/build.gradle.kts` đã cấu hình tự động kích hoạt plugin `com.google.gms.google-services` ngay khi phát hiện `app/google-services.json`.)*
+   *(Mặc định Gradle chọn Firebase và yêu cầu `google-services.json` hợp lệ. Muốn chạy demo local phải chỉ rõ cờ `-PcampusshareBackend=local`.)*
 4. Trên Firebase Console, bật 3 dịch vụ:
    - **Authentication** → Sign-in method → bật **Email/Password**.
    - **Firestore Database** → Create database (chọn khu vực `asia-southeast1`) → dán rules từ `docs/firebase/firestore.rules`.
@@ -34,4 +34,16 @@ firebase deploy --only firestore:rules,firestore:indexes,storage
    - Máy A đăng bài / duyệt yêu cầu → Máy B nhận cập nhật realtime ngay lập tức qua Firestore Snapshot Listener.
 
 ## 3. Chế độ chạy không cần `google-services.json`
-Nếu mở mã nguồn khi chưa chép `app/google-services.json`, ứng dụng vẫn build thành công và chạy mượt ở chế độ local fallback mà không bị crash.
+Nếu không có `app/google-services.json`, build mặc định sẽ **thất bại có chủ đích**. Chỉ chạy bản demo Local bằng:
+
+```powershell
+.\gradlew.bat :app:assembleDebug -PcampusshareBackend=local
+```
+
+Để chạy Firebase thực tế (mặc định), thêm `app/google-services.json` và dùng:
+
+```powershell
+.\gradlew.bat :app:assembleDebug -PcampusshareBackend=firebase
+```
+
+**Bắt buộc triển khai Rules trước khi kiểm thử:** `firebase deploy --only firestore:rules,firestore:indexes,storage` trên project thử nghiệm. Đăng ký mới phải tạo đồng thời `users`, `publicProfiles`, `studentIds`. Ảnh Storage được tải về qua URL có token: Rules Storage không thu hồi quyền truy cập của người đã biết URL. Đối với yêu cầu bảo mật ảnh ẩn tuyệt đối, cần thay bằng tải ảnh qua Firebase Storage SDK hoặc backend cấp quyền truy cập ngắn hạn.

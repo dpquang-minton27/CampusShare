@@ -120,6 +120,10 @@ class PostRepository {
         FirebaseStorageService.uploadPostImages(ownerUid, postId, rawUris, onComplete)
     }
 
+    fun cleanupNewUploadImages(ownerUid: String, postId: String, urls: List<String>) {
+        FirebaseStorageService.cleanupPostImages(ownerUid, postId, urls)
+    }
+
     /** Legacy synchronous API for offline demo only. */
     fun deletePost(postId: String, actingUserId: String): Boolean {
         if (BuildConfig.CAMPUSSHARE_BACKEND == "firebase") return false
@@ -148,7 +152,28 @@ class PostRepository {
     }
 
     fun toggleFavorite(userId: String, postId: String): Boolean {
+        if (BuildConfig.CAMPUSSHARE_BACKEND == "firebase") return AppDataStore.isFavorite(userId, postId)
         return AppDataStore.toggleFavorite(userId, postId)
+    }
+
+    fun setFavoriteConfirmed(userId: String, postId: String, add: Boolean,
+                             onComplete: (Boolean, String?) -> Unit) {
+        if (postId.isBlank() || userId.isBlank()) {
+            onComplete(false, "Thiếu người dùng hoặc bài đăng")
+            return
+        }
+        if (BuildConfig.CAMPUSSHARE_BACKEND == "firebase") {
+            if (FirebaseAuthService.getCurrentUid() != userId ||
+                (add && getPostById(postId) == null)) {
+                onComplete(false, "Không có quyền hoặc bài đăng không tồn tại")
+                return
+            }
+            FirebaseSyncManager.updateFavoriteConfirmed(userId, postId, add, onComplete)
+        } else {
+            if (add) AppDataStore.addFavorite(userId, postId)
+            else AppDataStore.removeFavorite(userId, postId)
+            onComplete(true, null)
+        }
     }
 
     fun addFavorite(userId: String, postId: String) {
@@ -175,6 +200,7 @@ class PostRepository {
     }
     
     fun adminToggleHidePost(postId: String, actingAdminId: String): Post? {
+        if (BuildConfig.CAMPUSSHARE_BACKEND == "firebase") return null
         return AppDataStore.adminToggleHidePost(postId, actingAdminId)
     }
 

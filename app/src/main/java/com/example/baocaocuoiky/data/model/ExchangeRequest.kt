@@ -24,7 +24,8 @@ data class ExchangeRequest(
     val message: String = "",
     val requestStatus: String = RequestStatus.PENDING,
     val createdAt: Long = System.currentTimeMillis(),
-    val rejectReason: String = ""
+    val rejectReason: String = "",
+    val contactShareConsent: Boolean = false
 )
 
 data class ContactInfo(

@@ -28,6 +28,9 @@ class FavoritesViewModel(application: Application) : AndroidViewModel(applicatio
     val favoriteRows: LiveData<List<FavoritePostRow>> = _favoriteRows
 
     val syncVersion: LiveData<Long> = postRepository.syncVersion
+    private val _favoriteError = MutableLiveData<String?>()
+    val favoriteError: LiveData<String?> = _favoriteError
+    fun clearFavoriteError() { _favoriteError.value = null }
 
     fun loadFavorites() {
         val viewerId = sessionRepository.getCurrentUser()?.userId
@@ -57,7 +60,8 @@ class FavoritesViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun removeFavorite(postId: String) {
         val viewerId = sessionRepository.getCurrentUser()?.userId ?: return
-        postRepository.removeFavorite(viewerId, postId)
-        loadFavorites()
+        postRepository.setFavoriteConfirmed(viewerId, postId, false) { ok, error ->
+            if (ok) loadFavorites() else _favoriteError.postValue(error ?: "Không thể bỏ yêu thích")
+        }
     }
 }

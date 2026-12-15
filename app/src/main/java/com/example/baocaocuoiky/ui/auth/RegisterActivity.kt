@@ -35,6 +35,10 @@ class RegisterActivity : AppCompatActivity() {
                     Toast.makeText(this, "Đăng ký thành công! Vui lòng đăng nhập.", Toast.LENGTH_LONG).show()
                     finish()
                 }
+                is RegisterResult.CreatedNeedsVerification -> {
+                    Toast.makeText(this, result.message, Toast.LENGTH_LONG).show()
+                    finish()
+                }
                 is RegisterResult.Error -> {
                     when (result.field) {
                         "fullName" -> binding.edtFullName.error = result.message

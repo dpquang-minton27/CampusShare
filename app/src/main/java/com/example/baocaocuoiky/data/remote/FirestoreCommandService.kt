@@ -82,9 +82,14 @@ object FirestoreCommandService {
         postId: String,
         actingUid: String,
         message: String,
+        contactConsent: Boolean,
         onComplete: (Boolean, String?) -> Unit
     ) {
         val cleanMessage = message.trim()
+        if (!contactConsent) {
+            onComplete(false, "Bạn cần đồng ý chia sẻ liên hệ khi được chọn")
+            return
+        }
         if (!validCaller(actingUid) || postId.isBlank() || cleanMessage.length !in 1..200) {
             onComplete(false, "Phiên không hợp lệ hoặc nội dung yêu cầu phải dài 1–200 ký tự")
             return
@@ -119,6 +124,7 @@ object FirestoreCommandService {
                 "requesterStudentId" to (userDoc.getString("studentId") ?: ""),
                 "requesterClass" to (userDoc.getString("className") ?: ""),
                 "message" to cleanMessage,
+                "contactShareConsent" to true,
                 "requestStatus" to RequestStatus.PENDING,
                 "rejectReason" to "",
                 "createdAt" to now,
@@ -345,6 +351,13 @@ object FirestoreCommandService {
             Log.w(TAG, "Soft-delete post failed", error)
             onComplete(false, error.message ?: "Không thể xóa bài đăng")
         }
+    }
+
+    /** Safe to retry after process death or a previously failed cleanup batch. */
+    fun retryReconcileDeletedPost(postId: String, ownerUid: String,
+                                  onComplete: (Boolean) -> Unit) {
+        if (!validCaller(ownerUid)) { onComplete(false); return }
+        rejectPendingForDeletedPost(FirebaseFirestore.getInstance(), postId, ownerUid, onComplete)
     }
 
     private fun rejectPendingForDeletedPost(db: FirebaseFirestore, postId: String,

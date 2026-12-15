@@ -8,6 +8,7 @@ import com.example.baocaocuoiky.data.model.User
 
 sealed class RegisterResult {
     object Success : RegisterResult()
+    data class CreatedNeedsVerification(val message: String) : RegisterResult()
     data class Error(val field: String, val message: String) : RegisterResult()
 }
 
@@ -36,8 +37,8 @@ class RegisterViewModel(
             _registerResult.value = RegisterResult.Error("fullName", "Vui lòng nhập họ và tên")
             return
         }
-        if (studentId.trim().isEmpty()) {
-            _registerResult.value = RegisterResult.Error("studentId", "Vui lòng nhập mã số sinh viên")
+        if (!Regex("[0-9]{8,15}").matches(studentId.trim())) {
+            _registerResult.value = RegisterResult.Error("studentId", "MSSV phải gồm 8–15 chữ số")
             return
         }
         
@@ -112,7 +113,8 @@ class RegisterViewModel(
 
             if (success) {
                 _registerResult.postValue(
-                    RegisterResult.Success
+                    if (error.isNullOrBlank()) RegisterResult.Success
+                    else RegisterResult.CreatedNeedsVerification(error)
                 )
             } else {
                 _registerResult.postValue(

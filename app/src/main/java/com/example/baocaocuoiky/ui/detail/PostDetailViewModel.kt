@@ -13,6 +13,8 @@ import com.example.baocaocuoiky.data.repository.PostRepository
 import com.example.baocaocuoiky.data.repository.RequestRepository
 import com.example.baocaocuoiky.data.repository.SessionRepository
 import com.example.baocaocuoiky.data.remote.FirebaseAuthService
+import com.example.baocaocuoiky.data.remote.FirebaseSyncManager
+import com.example.baocaocuoiky.BuildConfig
 
 data class PostDetailUiState(
     val post: Post,
@@ -32,10 +34,28 @@ class PostDetailViewModel(application: Application) : AndroidViewModel(applicati
     val syncVersion: LiveData<Long> = postRepository.syncVersion
     private val _uiState = MutableLiveData<PostDetailUiState?>()
     val uiState: LiveData<PostDetailUiState?> = _uiState
+    private val _isLoadingPost = MutableLiveData(false)
+    val isLoadingPost: LiveData<Boolean> = _isLoadingPost
+    private val _loadError = MutableLiveData<String?>()
+    val loadError: LiveData<String?> = _loadError
 
     fun loadPost(postId: String) {
         val currentUser = sessionRepository.getCurrentUser()
         val loadedPost = postRepository.getPostById(postId)
+        if (currentUser != null && loadedPost == null &&
+            BuildConfig.CAMPUSSHARE_BACKEND == "firebase") {
+            val error = FirebaseSyncManager.postsLoadError
+            if (error != null) {
+                _isLoadingPost.value = false
+                _loadError.value = error
+                return
+            }
+            if (!FirebaseSyncManager.postsReady) {
+                _isLoadingPost.value = true
+                return
+            }
+        }
+        _isLoadingPost.value = false
         if (currentUser == null || loadedPost == null) {
             _uiState.value = null
             return
@@ -57,11 +77,19 @@ class PostDetailViewModel(application: Application) : AndroidViewModel(applicati
         )
     }
 
-    fun toggleFavorite(postId: String): Boolean? {
-        val currentUser = sessionRepository.getCurrentUser() ?: return null
-        val newFavoriteState = postRepository.toggleFavorite(currentUser.userId, postId)
-        _uiState.value = _uiState.value?.copy(isFavorite = newFavoriteState)
-        return newFavoriteState
+    private var favoriteWriteInProgress = false
+
+    fun toggleFavoriteConfirmed(postId: String, onComplete: (Boolean?, String?) -> Unit) {
+        if (favoriteWriteInProgress) { onComplete(null, "Đang lưu yêu thích"); return }
+        val uid = sessionRepository.getCurrentUser()?.userId
+        if (uid == null) { onComplete(null, "Vui lòng đăng nhập lại"); return }
+        val target = !(_uiState.value?.isFavorite ?: postRepository.isFavorite(uid, postId))
+        favoriteWriteInProgress = true
+        postRepository.setFavoriteConfirmed(uid, postId, target) { ok, error ->
+            favoriteWriteInProgress = false
+            if (ok) _uiState.postValue(_uiState.value?.copy(isFavorite = target))
+            onComplete(if (ok) target else null, error)
+        }
     }
 
     fun sendRequest(postId: String, message: String): Boolean {
@@ -75,6 +103,7 @@ class PostDetailViewModel(application: Application) : AndroidViewModel(applicati
     fun sendRequestConfirmed(
         postId: String,
         message: String,
+        contactConsent: Boolean,
         onComplete: (Boolean, String?) -> Unit
     ) {
         val currentUser = sessionRepository.getCurrentUser()
@@ -82,7 +111,7 @@ class PostDetailViewModel(application: Application) : AndroidViewModel(applicati
             onComplete(false, "Vui lòng đăng nhập lại")
             return
         }
-        requestRepository.sendRequestConfirmed(postId, currentUser.userId, message) { sent, error ->
+        requestRepository.sendRequestConfirmed(postId, currentUser.userId, message, contactConsent) { sent, error ->
             if (sent) loadPost(postId)
             onComplete(sent, error)
         }

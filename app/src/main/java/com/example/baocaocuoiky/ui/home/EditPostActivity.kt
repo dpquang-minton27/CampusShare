@@ -46,6 +46,10 @@ class EditPostActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         binding = ActivityEditPostBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        if (savedInstanceState != null) {
+            imageUrl = savedInstanceState.getString("cs_edit_image", "")
+            isExchange = savedInstanceState.getBoolean("cs_edit_exchange", false)
+        }
         KeyboardInsetsHelper.apply(window, binding.root)
 
         postId = intent.getStringExtra(EXTRA_POST_ID).orEmpty()
@@ -59,7 +63,10 @@ class EditPostActivity : AppCompatActivity() {
 
         viewModel.loadState.observe(this) { state ->
             when (state) {
-                is EditPostLoadState.Loaded -> loadPost(state.post)
+                is EditPostLoadState.Loaded -> {
+                    if (savedInstanceState == null) loadPost(state.post)
+                    else { renderImage(); updateTypeStyle(); updateCategoryStyle() }
+                }
                 EditPostLoadState.NotFound -> {
                     Toast.makeText(this, "Không thể chỉnh sửa bài đăng này", Toast.LENGTH_SHORT).show()
                     finish()
@@ -169,6 +176,12 @@ class EditPostActivity : AppCompatActivity() {
         binding.btnExchange.setBackgroundResource(if (isExchange) R.drawable.cs_edit_blue_pill else R.drawable.cs_edit_outline_pill)
         binding.btnExchange.setTextColor(ContextCompat.getColor(this,
             if (isExchange) R.color.white else R.color.cs_edit_ink))
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putString("cs_edit_image", imageUrl)
+        outState.putBoolean("cs_edit_exchange", isExchange)
+        super.onSaveInstanceState(outState)
     }
 
     private fun saveChanges() {

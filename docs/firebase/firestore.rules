@@ -13,6 +13,9 @@ service cloud.firestore {
     function profilePath(uid) {
       return /databases/$(database)/documents/publicProfiles/$(uid);
     }
+    function studentIdPath(studentId) {
+      return /databases/$(database)/documents/studentIds/$(studentId);
+    }
     function postPath(postId) {
       return /databases/$(database)/documents/posts/$(postId);
     }
@@ -25,7 +28,8 @@ service cloud.firestore {
     function active() {
       return verified()
         && exists(userPath(request.auth.uid))
-        && get(userPath(request.auth.uid)).data.isLocked == false;
+        && get(userPath(request.auth.uid)).data.isLocked == false
+        && get(userPath(request.auth.uid)).data.role in ['STUDENT','ADMIN'];
     }
     function admin() {
       return active() && get(userPath(request.auth.uid)).data.role == 'ADMIN';
@@ -81,6 +85,18 @@ service cloud.firestore {
         && data.postType in ['GIVE_AWAY', 'EXCHANGE']
         && data.imageUrls is list && data.imageUrls.size() <= 3;
     }
+    function adminModerationUpdate() {
+      return (
+        (resource.data.postStatus == 'PENDING'
+          && request.resource.data.postStatus == 'AVAILABLE'
+          && changesOnly(['postStatus','updatedAt']))
+        || (resource.data.postStatus in ['PENDING','AVAILABLE']
+          && request.resource.data.postStatus == 'HIDDEN'
+          && request.resource.data.hiddenBy == 'ADMIN'
+          && request.resource.data.hiddenFromStatus == resource.data.postStatus
+          && changesOnly(['postStatus','hiddenBy','hiddenFromStatus','updatedAt']))
+      );
+    }
     function ownerContentEdit() {
       let fields = [
         'title', 'description', 'categoryId', 'categoryName',
@@ -129,6 +145,21 @@ service cloud.firestore {
       allow create, update, delete: if admin();
     }
 
+    // A registration owns one immutable student-ID reservation. This avoids
+    // client-side check-then-create races across accounts/devices.
+    match /studentIds/{studentId} {
+      allow get: if admin() || (signedIn() && resource.data.userId == request.auth.uid);
+      allow list: if admin();
+      allow create: if signedIn() && studentMail()
+        && studentId.matches('[0-9]{8,15}')
+        && request.resource.data.studentId == studentId
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.keys().hasOnly(['studentId','userId','createdAt'])
+        && !exists(userPath(request.auth.uid))
+        && getAfter(userPath(request.auth.uid)).data.studentId == studentId;
+      allow update, delete: if false;
+    }
+
     match /users/{uid} {
       // Đăng ký được phép trước khi email được xác minh; chưa được làm nghiệp vụ.
       allow get: if signedIn() && (request.auth.uid == uid || admin());
@@ -141,12 +172,20 @@ service cloud.firestore {
         && request.resource.data.role == 'STUDENT'
         && request.resource.data.isLocked == false
         && request.resource.data.greenPoints == 50
+        && request.resource.data.studentId is string
+        && request.resource.data.studentId.matches('[0-9]{8,15}')
+        && getAfter(studentIdPath(request.resource.data.studentId)).data.userId == uid
         && !('password' in request.resource.data)
         && request.resource.data.keys().hasOnly([
           'userId','fullName','studentId','className','email','phone',
           'zaloPhone','avatarUrl','greenPoints','role','isLocked','updatedAt'
         ]);
-      allow update: if admin() || (
+      allow update: if (
+        admin() && uid != request.auth.uid
+        && resource.data.role == 'STUDENT'
+        && request.resource.data.isLocked != resource.data.isLocked
+        && changesOnly(['isLocked','updatedAt'])
+      ) || (
         active() && request.auth.uid == uid
         && request.resource.data.userId == resource.data.userId
         && request.resource.data.role == resource.data.role
@@ -164,13 +203,16 @@ service cloud.firestore {
 
     match /publicProfiles/{uid} {
       allow read: if active();
-      allow create, update: if admin() || (
+      allow create, update: if (
         signedIn() && request.auth.uid == uid
         && request.resource.data.userId == uid
         && request.resource.data.keys().hasOnly([
           'userId','fullName','className','avatarUrl','greenPoints','updatedAt'
         ])
         && request.resource.data.greenPoints == getAfter(userPath(uid)).data.greenPoints
+        && request.resource.data.fullName == getAfter(userPath(uid)).data.fullName
+        && request.resource.data.className == getAfter(userPath(uid)).data.className
+        && request.resource.data.avatarUrl == getAfter(userPath(uid)).data.avatarUrl
         && ( !exists(profilePath(uid)) || changesOnly([
           'fullName','className','avatarUrl','greenPoints','updatedAt'
         ]) )
@@ -187,6 +229,8 @@ service cloud.firestore {
       allow create: if active()
         && request.resource.data.postId == postId
         && request.resource.data.ownerId == request.auth.uid
+        && request.resource.data.ownerName == getAfter(userPath(request.auth.uid)).data.fullName
+        && request.resource.data.ownerClass == getAfter(userPath(request.auth.uid)).data.className
         && request.resource.data.postStatus == 'PENDING'
         && request.resource.data.postType in ['GIVE_AWAY','EXCHANGE']
         && request.resource.data.requestCount == 0
@@ -194,8 +238,12 @@ service cloud.firestore {
         && !('ownerPhone' in request.resource.data)
         && request.resource.data.imageUrls is list
         && request.resource.data.imageUrls.size() <= 3
-        && validPostContent(request.resource.data);
-      allow update: if admin() || (
+        && validPostContent(request.resource.data)
+        && !exists(eventPath('CREATE_POST_' + postId))
+        && getAfter(eventPath('CREATE_POST_' + postId)).data.reason == 'CREATE_POST'
+        && getAfter(eventPath('CREATE_POST_' + postId)).data.userId == request.auth.uid
+        && getAfter(userPath(request.auth.uid)).data.lastRewardEventId == 'CREATE_POST_' + postId;
+      allow update: if (admin() && adminModerationUpdate()) || (
         active()
         && resource.data.ownerId == request.auth.uid
         && request.resource.data.ownerId == resource.data.ownerId
@@ -219,8 +267,12 @@ service cloud.firestore {
         && requestId == 'req_' + request.resource.data.postId + '_' + request.auth.uid
         && request.resource.data.requestId == requestId
         && request.resource.data.requesterId == request.auth.uid
+        && request.resource.data.requesterName == get(userPath(request.auth.uid)).data.fullName
+        && request.resource.data.requesterStudentId == get(userPath(request.auth.uid)).data.studentId
+        && request.resource.data.requesterClass == get(userPath(request.auth.uid)).data.className
         && request.resource.data.ownerId != request.auth.uid
         && request.resource.data.requestStatus == 'PENDING'
+        && request.resource.data.contactShareConsent == true
         && request.resource.data.message is string
         && request.resource.data.message.size() >= 1
         && request.resource.data.message.size() <= 200

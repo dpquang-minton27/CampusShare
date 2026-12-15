@@ -472,12 +472,14 @@ object AppDataStore {
         val sharedName = if (isOwner) shared?.get("requesterName") else shared?.get("ownerName")
         val fallbackPhone = if (isOwner) req.requesterPhone else req.ownerPhone
 
+        // In Firebase mode ONLY contactShares is authoritative; do not infer a
+        // partner phone from cached private users or historical Request fields.
+        val cloudMode = BuildConfig.CAMPUSSHARE_BACKEND == "firebase"
         val phone = sharedPhone?.trim()?.ifBlank { null }
-            ?: partnerUser?.phone?.trim()?.ifBlank { null }
-            ?: fallbackPhone.trim().ifBlank { null }
+            ?: if (cloudMode) null else (partnerUser?.phone?.trim()?.ifBlank { null }
+                ?: fallbackPhone.trim().ifBlank { null })
         val zalo = sharedZalo?.trim()?.ifBlank { null }
-            ?: partnerUser?.zaloPhone?.trim()?.ifBlank { null }
-            ?: phone
+            ?: if (cloudMode) null else (partnerUser?.zaloPhone?.trim()?.ifBlank { null } ?: phone)
         val partnerName = sharedName?.trim()?.ifBlank { null }
             ?: partnerUser?.fullName?.ifBlank { null }
             ?: if (isOwner) req.requesterName else req.ownerName
@@ -690,7 +692,9 @@ object AppDataStore {
         val idx = posts.indexOfFirst { it.postId == postId }
         if (idx == -1) return null
         val old = posts[idx]
-        if (old.postStatus == PostStatus.TAKEN || old.postStatus == PostStatus.EXCHANGED) return null
+        if (old.postStatus in listOf(PostStatus.TAKEN, PostStatus.EXCHANGED, PostStatus.DELETED)) return null
+        if (old.postStatus == PostStatus.HIDDEN &&
+            old.hiddenFromStatus !in listOf(PostStatus.PENDING, PostStatus.AVAILABLE)) return null
         val updated = if (old.postStatus == PostStatus.HIDDEN) {
             val restoredStatus = when (old.hiddenFromStatus) {
                 PostStatus.PENDING -> PostStatus.PENDING
@@ -740,19 +744,11 @@ object AppDataStore {
 
     @Synchronized
     fun adminDeletePost(postId: String, actingAdminId: String): Boolean {
-        if (!isActiveAdmin(actingAdminId)) return false
-        return deletePostInternal(postId)
-    }
-
-    internal fun deletePostInternal(postId: String): Boolean {
-        val ownerId = posts.firstOrNull { it.postId == postId }?.ownerId
-        val removed = posts.removeAll { it.postId == postId }
-        requests.removeAll { it.postId == postId }
-        favoritesByUser.values.forEach { it.remove(postId) }
-        if (removed) {
-            FirebaseSyncManager.syncDeletePost(postId, ownerId)
-        }
-        return removed
+        if (BuildConfig.CAMPUSSHARE_BACKEND == "firebase" || !isActiveAdmin(actingAdminId)) return false
+        // Admin moderation is soft hide, never a physical removal of request history.
+        val existing = posts.firstOrNull { it.postId == postId } ?: return false
+        if (existing.postStatus !in listOf(PostStatus.PENDING, PostStatus.AVAILABLE)) return false
+        return adminToggleHidePost(postId, actingAdminId)?.postStatus == PostStatus.HIDDEN
     }
 
     fun addCategory(name: String, description: String): CategoryItem {

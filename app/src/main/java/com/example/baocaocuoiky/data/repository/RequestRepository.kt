@@ -41,10 +41,15 @@ class RequestRepository {
         postId: String,
         actingUserId: String,
         message: String,
+        contactConsent: Boolean,
         onComplete: (Boolean, String?) -> Unit
     ) {
+        if (!contactConsent) {
+            onComplete(false, "Vui lòng xác nhận đồng ý chia sẻ liên hệ khi được chọn")
+            return
+        }
         if ((BuildConfig.CAMPUSSHARE_BACKEND == "firebase")) {
-            FirestoreCommandService.sendRequest(postId, actingUserId, message, onComplete)
+            FirestoreCommandService.sendRequest(postId, actingUserId, message, contactConsent, onComplete)
         } else {
             val request = sendRequest(postId, actingUserId, message)
             onComplete(request != null, if (request == null) "Không tạo được Request demo" else null)

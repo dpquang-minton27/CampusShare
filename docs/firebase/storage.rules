@@ -5,12 +5,22 @@ service firebase.storage {
       return request.auth != null
         && request.auth.uid == uid
         && request.auth.token.email_verified == true
-        && firestore.exists(/databases/(default)/documents/users/$(uid))
         && firestore.get(/databases/(default)/documents/users/$(uid)).data.isLocked == false;
     }
-    // Upload ảnh của chính mình; mỗi ảnh tối đa 5 MB, tối đa 3 tên ảnh cố định.
+    function isAdmin() {
+      return activeAccount(request.auth.uid)
+        && firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data.role == 'ADMIN';
+    }
+    function postData(postId) {
+      return firestore.get(/databases/(default)/documents/posts/$(postId)).data;
+    }
+    // Storage limits cross-service checks: reuse the same user document check
+    // and one post document check per read. New posts upload before creation.
     match /posts/{ownerUid}/{postId}/{fileName} {
-      allow read: if request.auth != null && activeAccount(request.auth.uid);
+      allow read: if activeAccount(request.auth.uid)
+        && postData(postId).ownerId == ownerUid
+        && (request.auth.uid == ownerUid || isAdmin()
+          || postData(postId).postStatus in ['AVAILABLE','TAKEN','EXCHANGED']);
       allow create, update: if activeAccount(ownerUid)
         && fileName.matches('img_[A-Za-z0-9_-]+[.]jpg')
         && request.resource.size <= 5 * 1024 * 1024
@@ -19,7 +29,7 @@ service firebase.storage {
     }
 
     match /avatars/{userId}/{fileName} {
-      allow read: if request.auth != null && activeAccount(request.auth.uid);
+      allow read: if activeAccount(request.auth.uid);
       allow create, update: if activeAccount(userId)
         && fileName.matches('avatar_[A-Za-z0-9_-]+[.]jpg')
         && request.resource.size <= 3 * 1024 * 1024
