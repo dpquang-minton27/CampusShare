@@ -16,4 +16,4 @@ Hai điện thoại A/B, hai tài khoản sinh viên đã xác minh, cùng APK v
 | M10 | B ngắt mạng, thử đăng/sửa có ảnh, bật lại | Không báo thành công khi upload hoặc giao dịch chưa được xác nhận | NOT RUN |
 | M11 | Force-stop, mở lại, đăng xuất và đổi từ A sang B | Phục hồi đúng tài khoản hợp lệ và không lẫn phiên | NOT RUN |
 
-**NEEDS USER ACTION** · Quang và nhóm trưởng chuẩn bị hai máy, hai email thật, quyền Admin đã cấp và xác nhận cấu hình Firebase hiện hành. Chỉ đánh PASS khi có bằng chứng quan sát. Firestore Emulator kiểm tra rules và snapshot; bảng trên dành cho luồng thực tế qua Internet.
+**NEEDS USER ACTION** · Quang và nhóm trưởng chuẩn bị hai máy, hai email thật, quyền Admin đã cấp và xác nhận cấu hình Firebase hiện hành. Chỉ đánh PASS khi có bằng chứng quan sát. Firestore/Storage Emulator kiểm tra rules, snapshot và quyền upload/xóa ảnh; bảng trên dành cho luồng thực tế qua Internet.
