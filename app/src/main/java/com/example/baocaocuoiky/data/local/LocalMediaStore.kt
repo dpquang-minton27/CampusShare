@@ -108,16 +108,15 @@ object LocalMediaStore {
         if (source.scheme in listOf("http", "https", "android.resource")) return source
         var destination: File? = null
         return try {
+            val mimeType = context.contentResolver.getType(source)
+            val extension = MimeTypeMap.getSingleton().getExtensionFromMimeType(mimeType) ?: "jpg"
+            val directory = File(context.filesDir, "media/$folder")
+            if (!directory.exists() && !directory.mkdirs()) return null
             val input = if (source.scheme == "file") {
                 source.path?.let { FileInputStream(File(it)) }
             } else {
                 context.contentResolver.openInputStream(source)
             } ?: return null
-
-            val mimeType = context.contentResolver.getType(source)
-            val extension = MimeTypeMap.getSingleton().getExtensionFromMimeType(mimeType) ?: "jpg"
-            val directory = File(context.filesDir, "media/$folder")
-            if (!directory.exists() && !directory.mkdirs()) return null
             val outputFile = File(directory, "${prefix}_${UUID.randomUUID()}.$extension")
             destination = outputFile
 
