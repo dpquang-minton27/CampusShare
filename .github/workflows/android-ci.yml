@@ -66,6 +66,15 @@ jobs:
             :app:lintDebug \
             :app:bundleDebug
 
+      - name: Run SQLite persistence instrumentation tests
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          profile: pixel_2
+          disable-animations: true
+          script: ./gradlew --no-daemon --stacktrace :app:connectedDebugAndroidTest
+
       - name: Upload APK, AAB and test reports
         if: always()
         uses: actions/upload-artifact@v4

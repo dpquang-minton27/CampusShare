@@ -9,9 +9,12 @@ import android.database.sqlite.SQLiteOpenHelper
  * Small app-private SQLite store for the serialized local domain snapshot.
  * A current and last-known-good snapshot are kept in the same atomic row.
  */
-class LocalDatabase(context: Context) : SQLiteOpenHelper(
+class LocalDatabase(
+    context: Context,
+    databaseName: String = DATABASE_NAME
+) : SQLiteOpenHelper(
     context.applicationContext,
-    DATABASE_NAME,
+    databaseName,
     null,
     DATABASE_VERSION
 ) {
