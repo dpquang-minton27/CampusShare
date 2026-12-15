@@ -29,8 +29,8 @@ import com.google.firebase.firestore.Source
  * - Khi dự án có file `app/google-services.json`, lớp này tự động kết nối Firestore, bật cache
  *   bền vững trên máy, đồng bộ realtime các collection (`users`, `categories`, `posts`, `requests`,
  *   `favorites`) và chạy transaction cho nghiệp vụ tạo bài / chấp nhận yêu cầu.
- * - Khi chưa gắn `google-services.json` (hoặc chạy JVM unit test), hệ thống tự động chạy an toàn
- *   trên AppDataStore mà không gây crash.
+ * - Chế độ local được chọn bằng cấu hình build. Nếu Firebase không khởi tạo,
+ *   dữ liệu Firebase vẫn trống và các thao tác Firebase trả lỗi.
  */
 object FirebaseSyncManager {
 
@@ -82,7 +82,7 @@ object FirebaseSyncManager {
             if (app == null) {
                 isFirebaseActive = false
 
-                Log.i(TAG, "Chạy chế độ Local Demo")
+                Log.e(TAG, "Không khởi tạo được Firebase")
                 return
             }
 

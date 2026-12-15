@@ -21,3 +21,9 @@ build*.txt
 
 # CampusShare local patch backups
 .campusshare_patch_backup/
+
+/submission-input/
+/submission/
+/rules-tests/node_modules/
+/*-debug.log
+/.kotlin/

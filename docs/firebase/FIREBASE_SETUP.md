@@ -31,7 +31,8 @@ Mật khẩu CampusShare không phải mật khẩu Outlook. Không gửi mật 
 ## Build đúng backend
 Backend mặc định của nhánh Firebase là Firebase. Lệnh Windows:
 ```powershell
-.\gradlew.bat -PcampusshareBackend=firebase :app:assembleDebug :app:testDebugUnitTest :app:lintDebug :app:bundleDebug
+.\gradlew.bat -PcampusshareBackend=local :app:testDebugUnitTest
+.\gradlew.bat -PcampusshareBackend=firebase :app:assembleDebug :app:lintDebug :app:bundleDebug
 ```
 APK: `app/build/outputs/apk/debug/app-debug.apk`
 AAB: `app/build/outputs/bundle/debug/app-debug.aab`

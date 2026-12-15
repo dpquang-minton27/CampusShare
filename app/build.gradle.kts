@@ -8,11 +8,6 @@ val campusshareBackend = providers.gradleProperty("campusshareBackend").orNull ?
 require(campusshareBackend == "firebase" || campusshareBackend == "local") {
     "Invalid campusshareBackend=$campusshareBackend (expected firebase or local)"
 }
-if (campusshareBackend == "local" && gradle.startParameter.taskNames.any {
-        it.contains("Release", ignoreCase = true) || it.endsWith(":build")
-    }) {
-    error("Local demo backend is for Debug only; use -PcampusshareBackend=firebase for Release")
-}
 if (campusshareBackend == "firebase") {
     require(file("google-services.json").isFile) {
         "Firebase build requires app/google-services.json with applicationId com.example.baocaocuoiky"
@@ -53,6 +48,12 @@ android {
     buildFeatures {
         viewBinding = true
         buildConfig = true
+    }
+}
+
+androidComponents {
+    beforeVariants(selector().withBuildType("release")) { variant ->
+        variant.enable = campusshareBackend == "firebase"
     }
 }
 

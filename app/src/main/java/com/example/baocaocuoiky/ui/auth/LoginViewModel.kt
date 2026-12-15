@@ -97,14 +97,19 @@ class LoginViewModel(application: Application) : AndroidViewModel(application) {
         _isLoading.value = true
 
         userRepository.loginWithFirebase(email.trim(), password) { user ->
-            _isLoading.postValue(false)
             if (user != null) {
                 if (userRepository.isFirebaseAuthEnabled()
-                    && !FirebaseAuthService.isCurrentEmailVerified()) {
-                    FirebaseAuthService.signOut()
-                    _loginResult.postValue(LoginResult.Error(
-                        "Email chưa được xác minh. Hãy mở liên kết trong hộp thư sinh viên rồi đăng nhập lại."
-                    ))
+                    && !user.isLocked && !FirebaseAuthService.isCurrentEmailVerified()) {
+                    FirebaseAuthService.sendEmailVerification { sent, _ ->
+                        FirebaseAuthService.signOut()
+                        _isLoading.postValue(false)
+                        val message = if (sent) {
+                            "Đã gửi lại liên kết xác minh. Hãy kiểm tra hộp thư sinh viên rồi đăng nhập lại."
+                        } else {
+                            "Chưa gửi lại được thư xác minh. Hãy kiểm tra hộp thư hoặc thử đăng nhập lại sau."
+                        }
+                        _loginResult.postValue(LoginResult.Error(message))
+                    }
                     return@loginWithFirebase
                 }
                 if (user.isLocked) {
@@ -117,6 +122,7 @@ class LoginViewModel(application: Application) : AndroidViewModel(application) {
                 _loginResult.postValue(LoginResult.Error("Không thể đăng nhập. Vui lòng kiểm tra tài khoản, " +
                         "hồ sơ Firebase và kết nối mạng."))
             }
+            _isLoading.postValue(false)
         }
     }
 }
