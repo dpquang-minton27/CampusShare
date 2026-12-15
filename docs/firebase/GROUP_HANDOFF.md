@@ -45,4 +45,4 @@ Ghi kết quả PASS chỉ khi đã quan sát trực tiếp và lưu bằng ch�
 | E12 | Force-stop rồi mở lại | Kiểm tra dữ liệu online | Hồ sơ và bài đăng đã lưu vẫn có |
 
 ## Bằng chứng
-Lưu ảnh hai máy có cùng ID bài và yêu cầu, ảnh trạng thái trước/sau, log CI, APK đúng commit. Che email, số điện thoại cá nhân và token trong ảnh. CI Firestore Emulator không tương đương nghiệm thu cloud thật.
+Lưu ảnh hai máy có cùng ID bài và yêu cầu, ảnh trạng thái trước/sau, log CI, APK đúng commit. Che email, số điện thoại cá nhân và token trong ảnh. CI Firestore/Storage Emulator không tương đương nghiệm thu Firebase Cloud thật.
