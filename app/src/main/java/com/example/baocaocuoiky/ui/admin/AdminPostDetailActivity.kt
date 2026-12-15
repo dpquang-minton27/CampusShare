@@ -15,7 +15,7 @@ import com.example.baocaocuoiky.data.model.PostStatus
 import com.example.baocaocuoiky.data.model.PostType
 import com.example.baocaocuoiky.databinding.ActivityAdminPostDetailBinding
 import com.example.baocaocuoiky.databinding.DialogAdminRejectBinding
-
+import com.example.baocaocuoiky.ui.common.KeyboardInsetsHelper
 class AdminPostDetailActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityAdminPostDetailBinding
@@ -26,6 +26,7 @@ class AdminPostDetailActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         binding = ActivityAdminPostDetailBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        KeyboardInsetsHelper.apply(window, binding.root)
 
         postId = intent.getStringExtra("EXTRA_POST_ID") ?: ""
         binding.btnBack.setOnClickListener { finish() }
