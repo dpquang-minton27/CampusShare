@@ -52,7 +52,7 @@ jobs:
           import subprocess
           import zipfile
 
-          tracked = subprocess.check_output(["git", "ls-files", "-z"]).decode().split("\\0")
+          tracked = subprocess.check_output(["git", "ls-files"], text=True).splitlines()
           excluded_dirs = {".git", ".idea", ".gradle", "build", "node_modules", "submission", "submission-input"}
           excluded_names = {"local.properties", "build.log", "build_err.log", "build_log.txt", "build_output.txt"}
           excluded_suffixes = {".log", ".bak", ".tmp", ".iml", ".jks", ".keystore", ".apk", ".aab", ".pem", ".p12", ".pfx", ".key"}
