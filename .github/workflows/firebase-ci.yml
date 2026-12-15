@@ -44,6 +44,8 @@ jobs:
         run: |
           test -f app/google-services.json
           ./gradlew --no-daemon --stacktrace -PcampusshareBackend=firebase :app:assembleDebug :app:lintDebug :app:bundleDebug
+      - name: Package clean source archive
+        run: git archive --format=zip --output=CampusShare_Nhom10_Final_Source.zip HEAD
       - name: Upload Firebase build outputs
         if: always()
         uses: actions/upload-artifact@v4
@@ -55,6 +57,7 @@ jobs:
             app/build/reports/lint-results-debug.html
             app/build/reports/lint-results-debug.xml
             app/build/reports/lint-results-debug.sarif
+            CampusShare_Nhom10_Final_Source.zip
   firestore-rules:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
