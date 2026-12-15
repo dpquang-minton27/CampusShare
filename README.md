@@ -55,7 +55,7 @@
 
 # Rules trên Firestore Emulator cô lập
 npm --prefix rules-tests ci --no-audit --no-fund
-npx --yes firebase-tools@14 emulators:exec --project demo-campusshare-p0-test --only firestore "npm --prefix rules-tests test"
+npx --yes firebase-tools@14 emulators:exec --project demo-campusshare-p0-test --only firestore,storage "npm --prefix rules-tests test"
 ```
 - APK đầu ra: `app/build/outputs/apk/debug/app-debug.apk`
 - AAB đầu ra: `app/build/outputs/bundle/debug/app-debug.aab` (để xuất bản Release có ký số, dùng **Build → Generate Signed App Bundle / APK...** trong Android Studio).
