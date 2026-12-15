@@ -56,6 +56,28 @@ test('CS patch: student ID uniqueness and direct-write restrictions', async () =
     await assertSucceeds(register(u1,'reg1'));
     await assertFails(register(u2,'reg2')); // conflicting student ID reservation
 
+    const numericDb = env.authenticatedContext('numericUid',
+      {email:'2415000000001@sv.ute.udn.vn', email_verified:true}).firestore();
+    const registerNumeric = (studentId) => runTransaction(numericDb, async tx => {
+      tx.set(doc(numericDb,'users','numericUid'), {
+        ...self('numericUid'),email:'2415000000001@sv.ute.udn.vn',studentId
+      });
+      tx.set(doc(numericDb,'publicProfiles','numericUid'),pub('numericUid'));
+      tx.set(doc(numericDb,'studentIds',studentId), {
+        studentId,userId:'numericUid',createdAt:Date.now()
+      });
+    });
+    await assertFails(registerNumeric('2415000000002'));
+    await assertSucceeds(registerNumeric('2415000000001'));
+
+    await env.withSecurityRulesDisabled(async context => {
+      await setDoc(doc(context.firestore(),'contactShares','parties_only'),{
+        requestId:'parties_only', ownerId:'reg1', requesterId:'numericUid', postId:'p_pending'
+      });
+    });
+    await assertSucceeds(getDoc(doc(u1,'contactShares','parties_only')));
+    await assertFails(getDoc(doc(admin,'contactShares','parties_only')));
+
     // New posts MUST have a CREATE_POST reward event in same atomic transaction.
     await assertFails(setDoc(doc(u1,'posts','p_no_reward'),post('p_no_reward','reg1')));
 

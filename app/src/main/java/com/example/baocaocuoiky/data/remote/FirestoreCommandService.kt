@@ -294,21 +294,28 @@ object FirestoreCommandService {
                     onComplete(true)
                     return@addOnSuccessListener
                 }
-                val batch = db.batch()
-                val now = System.currentTimeMillis()
-                losers.forEach { doc ->
-                    batch.update(doc.reference, mapOf(
-                        "requestStatus" to RequestStatus.REJECTED,
-                        "rejectReason" to "Chủ bài đã chọn người nhận khác",
-                        "updatedAt" to now
-                    ))
-                }
-                batch.commit()
-                    .addOnSuccessListener { onComplete(true) }
-                    .addOnFailureListener {
-                        Log.w(TAG, "Hòa giải Request thất bại; sẽ thử lại", it)
-                        onComplete(false)
+                fun commitChunk(start: Int) {
+                    if (start >= losers.size) {
+                        onComplete(true)
+                        return
                     }
+                    val batch = db.batch()
+                    val now = System.currentTimeMillis()
+                    losers.drop(start).take(400).forEach { doc ->
+                        batch.update(doc.reference, mapOf(
+                            "requestStatus" to RequestStatus.REJECTED,
+                            "rejectReason" to "Chủ bài đã chọn người nhận khác",
+                            "updatedAt" to now
+                        ))
+                    }
+                    batch.commit()
+                        .addOnSuccessListener { commitChunk(start + 400) }
+                        .addOnFailureListener {
+                            Log.w(TAG, "Hòa giải Request thất bại; sẽ thử lại", it)
+                            onComplete(false)
+                        }
+                }
+                commitChunk(0)
             }
             .addOnFailureListener {
                 Log.w(TAG, "Không truy vấn được Request chờ", it)

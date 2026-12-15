@@ -8,8 +8,11 @@ import com.example.baocaocuoiky.data.model.Post
 import com.example.baocaocuoiky.data.model.PostType
 import com.example.baocaocuoiky.data.repository.PostRepository
 import com.example.baocaocuoiky.data.repository.SessionRepository
+import com.example.baocaocuoiky.data.remote.FirebaseSyncManager
+import com.example.baocaocuoiky.BuildConfig
 
 sealed class EditPostLoadState {
+    object Loading : EditPostLoadState()
     data class Loaded(val post: Post) : EditPostLoadState()
     object NotFound : EditPostLoadState()
     object Unauthorized : EditPostLoadState()
@@ -25,6 +28,7 @@ class EditPostViewModel(application: Application) : AndroidViewModel(application
 
     private val postRepository: PostRepository = PostRepository()
     private val sessionRepository: SessionRepository = SessionRepository(application)
+    val syncVersion: LiveData<Long> = postRepository.syncVersion
 
     private val _loadState = MutableLiveData<EditPostLoadState>()
     val loadState: LiveData<EditPostLoadState> = _loadState
@@ -37,6 +41,11 @@ class EditPostViewModel(application: Application) : AndroidViewModel(application
     private var saveInFlight = false
 
     fun loadPost(postId: String) {
+        if (BuildConfig.CAMPUSSHARE_BACKEND == "firebase" &&
+            !FirebaseSyncManager.postsReady && FirebaseSyncManager.postsLoadError == null) {
+            _loadState.value = EditPostLoadState.Loading
+            return
+        }
         val loaded = postRepository.getPostById(postId)
         if (loaded == null) {
             _loadState.value = EditPostLoadState.NotFound
@@ -148,8 +157,8 @@ class EditPostViewModel(application: Application) : AndroidViewModel(application
             )
             postRepository.updatePostConfirmed(finalPost, uid) { success, error ->
                 if (success) {
-                    postRepository.cleanupNewUploadImages(uid, postId,
-                        oldPost.imageUrls.filterNot { it in urls })
+                    // Existing requests keep postImageUrl snapshots. Never delete
+                    // previously published images without a reference-aware cleanup.
                     finishSave(EditPostSaveResult.Success)
                 } else {
                     postRepository.cleanupNewUploadImages(uid, postId,

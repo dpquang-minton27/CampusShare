@@ -13,6 +13,8 @@ import androidx.core.content.ContextCompat
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.bumptech.glide.Glide
 import com.example.baocaocuoiky.R
+import com.example.baocaocuoiky.BuildConfig
+import com.example.baocaocuoiky.data.remote.FirebaseSyncManager
 import com.example.baocaocuoiky.data.model.ExchangeRequest
 import com.example.baocaocuoiky.data.model.PostType
 import com.example.baocaocuoiky.data.model.RequestStatus
@@ -48,6 +50,14 @@ class PostRequestsActivity : AppCompatActivity() {
         
         viewModel.post.observe(this) { post ->
             if (post == null) {
+                if (BuildConfig.CAMPUSSHARE_BACKEND == "firebase" &&
+                    !FirebaseSyncManager.postsReady && FirebaseSyncManager.postsLoadError == null) {
+                    binding.tvPendingCount.text = "Đang đồng bộ bài đăng..."
+                    return@observe
+                }
+                Toast.makeText(this,
+                    FirebaseSyncManager.postsLoadError ?: "Không tìm thấy bài đăng",
+                    Toast.LENGTH_LONG).show()
                 finish()
                 return@observe
             }

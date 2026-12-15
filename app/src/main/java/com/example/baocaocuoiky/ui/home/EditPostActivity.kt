@@ -27,6 +27,7 @@ class EditPostActivity : AppCompatActivity() {
     private lateinit var postId: String
     private var imageUrl: String = ""
     private var isExchange: Boolean = false
+    private var initialPostRendered = false
 
     private val pickImage = registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) {
@@ -63,9 +64,19 @@ class EditPostActivity : AppCompatActivity() {
 
         viewModel.loadState.observe(this) { state ->
             when (state) {
+                EditPostLoadState.Loading -> {
+                    binding.btnSavePost.isEnabled = false
+                    binding.layoutPhotoPicker.isEnabled = false
+                }
                 is EditPostLoadState.Loaded -> {
-                    if (savedInstanceState == null) loadPost(state.post)
-                    else { renderImage(); updateTypeStyle(); updateCategoryStyle() }
+                    // A realtime refresh must not overwrite unsaved form edits.
+                    if (!initialPostRendered) {
+                        if (savedInstanceState == null) loadPost(state.post)
+                        else { renderImage(); updateTypeStyle(); updateCategoryStyle() }
+                        initialPostRendered = true
+                    }
+                    binding.btnSavePost.isEnabled = viewModel.isSaving.value != true
+                    binding.layoutPhotoPicker.isEnabled = viewModel.isSaving.value != true
                 }
                 EditPostLoadState.NotFound -> {
                     Toast.makeText(this, "Không thể chỉnh sửa bài đăng này", Toast.LENGTH_SHORT).show()
@@ -77,10 +88,12 @@ class EditPostActivity : AppCompatActivity() {
                 }
             }
         }
+        viewModel.syncVersion.observe(this) { viewModel.loadPost(postId) }
 
         viewModel.isSaving.observe(this) { saving ->
-            binding.btnSavePost.isEnabled = !saving
-            binding.layoutPhotoPicker.isEnabled = !saving
+            val loaded = viewModel.loadState.value is EditPostLoadState.Loaded
+            binding.btnSavePost.isEnabled = !saving && loaded
+            binding.layoutPhotoPicker.isEnabled = !saving && loaded
         }
         viewModel.saveResult.observe(this) { result ->
             when (result) {

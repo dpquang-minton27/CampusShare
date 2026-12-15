@@ -152,8 +152,8 @@ class CreatePostViewModel(application: Application) : AndroidViewModel(applicati
                 )
                 postRepository.updatePostConfirmed(updated, currentUser.userId) { saved, error ->
                     if (saved) {
-                        postRepository.cleanupNewUploadImages(currentUser.userId, targetPostId,
-                            existing.imageUrls.filterNot { it in uploadedImages })
+                        // Prior request snapshots can still reference old post images.
+                        // Keep old Storage objects until a reference-aware cleanup exists.
                         finishSubmission(CreatePostResult.Success(currentUser.greenPoints))
                     } else {
                         postRepository.cleanupNewUploadImages(currentUser.userId, targetPostId,

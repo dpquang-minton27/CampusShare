@@ -33,8 +33,17 @@ class SessionRepository(context: Context) {
             val uid = FirebaseAuthService.getCurrentUid()
                 ?: return SessionRestoreResult.None
 
+            // After process recreation Firebase Auth may be ready before the
+            // Firestore listeners have populated the in-memory cache. A saved
+            // profile is only a same-UID, same-email UI fallback; Firestore
+            // Security Rules remain authoritative for all remote operations.
             val cachedUser = AppDataStore.registeredAccounts
                 .firstOrNull { it.first.userId == uid }?.first
+                ?: SessionManager.getCurrentUser(appContext)?.takeIf {
+                    it.userId == uid &&
+                        it.role in setOf("STUDENT", "ADMIN") &&
+                        it.email.equals(FirebaseAuthService.getCurrentEmail(), ignoreCase = true)
+                }
                 ?: return SessionRestoreResult.None
 
             if (cachedUser.isLocked) {

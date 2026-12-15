@@ -47,7 +47,13 @@ class RegisterViewModel(
             _registerResult.value = RegisterResult.Error("email", "Vui lòng dùng email sinh viên (@sv.ute.udn.vn)")
             return
         }
-
+        // An all-digit campus email must identify the same student ID. Email
+        // aliases need a university-backed identity check (not available here).
+        val numericEmail = Regex("^([0-9]{8,15})@sv[.]ute[.]udn[.]vn$").matchEntire(emailLower)
+        if (numericEmail != null && numericEmail.groupValues[1] != studentId.trim()) {
+            _registerResult.value = RegisterResult.Error("studentId", "MSSV phải trùng phần số trong email sinh viên")
+            return
+        }
 
         if (!userRepository.isFirebaseAuthEnabled()) {
 
@@ -70,8 +76,8 @@ class RegisterViewModel(
         }
 
         
-        if (phone.trim().length < 9) {
-            _registerResult.value = RegisterResult.Error("phone", "Vui lòng nhập số điện thoại hợp lệ")
+        if (!Regex("^0[0-9]{9}$").matches(phone.trim())) {
+            _registerResult.value = RegisterResult.Error("phone", "Số điện thoại phải gồm 10 chữ số và bắt đầu bằng 0")
             return
         }
         if (password.length < 6) {
