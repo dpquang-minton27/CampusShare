@@ -18,10 +18,15 @@ class ProfileViewModel(application: Application) : AndroidViewModel(application)
     private val _avatarUri = MutableLiveData<Uri?>()
     val avatarUri: LiveData<Uri?> = _avatarUri
 
+    val syncVersion: LiveData<Long> = sessionRepository.syncVersion
+
     fun loadCurrentUser() {
         val user = sessionRepository.getCurrentUser()
         _currentUser.value = user
-        _avatarUri.value = user?.let { sessionRepository.getAvatarUri(it.userId) }
+        _avatarUri.value = user?.let {
+            sessionRepository.getAvatarUri(it.userId)
+                ?: it.avatarUrl.takeIf { url -> url.isNotBlank() }?.let { url -> Uri.parse(url) }
+        }
     }
 
     fun updateAvatar(uri: Uri): Boolean {
@@ -29,7 +34,7 @@ class ProfileViewModel(application: Application) : AndroidViewModel(application)
         if (!sessionRepository.grantAvatarRead(uri)) {
             return false
         }
-        sessionRepository.saveAvatar(user.userId, uri)
+        sessionRepository.updateProfile(user, pendingAvatarUri = uri)
         _avatarUri.value = uri
         return true
     }

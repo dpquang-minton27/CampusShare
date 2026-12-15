@@ -122,14 +122,19 @@ class UserRepository {
                     firebaseUser
                 ) { created, error ->
 
-                    FirebaseAuthService.signOut()
-
-                    onComplete(
-                        created,
-                        if (created) null
-                        else "Đã tạo Auth nhưng chưa xác nhận " +
-                                "hồ sơ Firestore. ${error.orEmpty()}"
-                    )
+                    if (!created) {
+                        // Rollback tài khoản Auth nếu tạo hồ sơ Firestore thất bại để tránh tài khoản mồ côi
+                        FirebaseAuthService.deleteCurrentUser {
+                            FirebaseAuthService.signOut()
+                            onComplete(
+                                false,
+                                "Không thể lưu hồ sơ Firestore. ${error.orEmpty()}"
+                            )
+                        }
+                    } else {
+                        FirebaseAuthService.signOut()
+                        onComplete(true, null)
+                    }
                 }
             }
         }

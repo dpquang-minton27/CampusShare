@@ -1,12 +1,17 @@
 package com.example.baocaocuoiky.data.repository
 
+import androidx.lifecycle.LiveData
 import com.example.baocaocuoiky.data.local.AppDataStore
 import com.example.baocaocuoiky.data.model.ContactInfo
 import com.example.baocaocuoiky.data.model.ExchangeRequest
 import com.example.baocaocuoiky.data.model.Post
 import com.example.baocaocuoiky.data.model.User
+import com.example.baocaocuoiky.data.remote.FirebaseSyncManager
 
 class RequestRepository {
+
+    val syncVersion: LiveData<Long>
+        get() = FirebaseSyncManager.syncVersion
     
     fun getAllRequests(): List<ExchangeRequest> {
         return AppDataStore.requests.toList()

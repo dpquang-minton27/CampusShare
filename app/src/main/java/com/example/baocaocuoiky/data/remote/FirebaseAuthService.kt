@@ -13,7 +13,7 @@ object FirebaseAuthService {
         return try {
             FirebaseApp.getInstance()
             true
-        } catch (_: IllegalStateException) {
+        } catch (_: Throwable) {
             false
         }
     }
@@ -132,6 +132,20 @@ object FirebaseAuthService {
             .addOnFailureListener { e ->
                 onComplete(false, e.message)
             }
+    }
+
+    fun deleteCurrentUser(onComplete: () -> Unit = {}) {
+        if (!isAvailable()) {
+            onComplete()
+            return
+        }
+        val user = FirebaseAuth.getInstance().currentUser
+        if (user == null) {
+            onComplete()
+            return
+        }
+        user.delete()
+            .addOnCompleteListener { onComplete() }
     }
 
     fun signOut() {

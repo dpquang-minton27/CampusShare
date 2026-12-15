@@ -778,7 +778,6 @@ object AppDataStore {
         registeredAccounts.clear()
         posts.clear()
         requests.clear()
-        categories.clear()
         favoritesByUser.clear()
     }
 

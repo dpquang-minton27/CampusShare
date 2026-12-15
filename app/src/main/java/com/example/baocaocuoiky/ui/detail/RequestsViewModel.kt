@@ -36,6 +36,8 @@ class RequestsViewModel(application: Application) : AndroidViewModel(application
     private val _actionResult = MutableLiveData<RequestActionResult?>()
     val actionResult: LiveData<RequestActionResult?> = _actionResult
 
+    val syncVersion: LiveData<Long> = requestRepository.syncVersion
+
     fun getCurrentUserId(): String? = sessionRepository.getCurrentUser()?.userId
 
     fun loadRequests(isReceivedTab: Boolean) {

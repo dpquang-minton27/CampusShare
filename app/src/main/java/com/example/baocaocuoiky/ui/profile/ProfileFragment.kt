@@ -88,6 +88,9 @@ class ProfileFragment : Fragment() {
         viewModel.avatarUri.observe(viewLifecycleOwner) { uri ->
             renderAvatar(uri)
         }
+        viewModel.syncVersion.observe(viewLifecycleOwner) {
+            viewModel.loadCurrentUser()
+        }
     }
 
     override fun onResume() {

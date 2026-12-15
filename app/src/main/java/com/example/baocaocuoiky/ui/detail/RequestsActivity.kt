@@ -73,6 +73,9 @@ class RequestsActivity : AppCompatActivity() {
                 binding.tvEmptyRequests.visibility = if (requests.isEmpty()) View.VISIBLE else View.GONE
             }
         }
+        viewModel.syncVersion.observe(this) {
+            viewModel.loadRequests(currentTab == 1)
+        }
 
         viewModel.actionResult.observe(this) { result ->
             result ?: return@observe

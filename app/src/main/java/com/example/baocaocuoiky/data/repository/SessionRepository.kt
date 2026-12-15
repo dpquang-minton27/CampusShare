@@ -2,6 +2,7 @@ package com.example.baocaocuoiky.data.repository
 
 import android.content.Context
 import android.net.Uri
+import androidx.lifecycle.LiveData
 import com.example.baocaocuoiky.data.local.AppDataStore
 import com.example.baocaocuoiky.data.local.ProfileLocalStore
 import com.example.baocaocuoiky.data.local.SessionManager
@@ -19,6 +20,8 @@ class SessionRepository(context: Context) {
 
     private val appContext = context.applicationContext
 
+    val syncVersion: LiveData<Long>
+        get() = FirebaseSyncManager.syncVersion
 
     fun restoreSession(): SessionRestoreResult {
 
@@ -27,18 +30,19 @@ class SessionRepository(context: Context) {
             val uid = FirebaseAuthService.getCurrentUid()
                 ?: return SessionRestoreResult.None
 
-            val user = AppDataStore.registeredAccounts
-                .firstOrNull {
-                    it.first.userId == uid
-                }?.first
+            val cachedUser = AppDataStore.registeredAccounts
+                .firstOrNull { it.first.userId == uid }?.first
+                ?: SessionManager.getCurrentUser(appContext)
+                    ?.takeIf { it.userId == uid }
+                    ?.also { AppDataStore.cacheRemoteUser(it) }
                 ?: return SessionRestoreResult.None
 
-            if (user.isLocked) {
+            if (cachedUser.isLocked) {
                 clearSession()
-                return SessionRestoreResult.Locked(user.fullName)
+                return SessionRestoreResult.Locked(cachedUser.fullName)
             }
 
-            return SessionRestoreResult.Active(user)
+            return SessionRestoreResult.Active(cachedUser)
         }
 
         val savedUser =

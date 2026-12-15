@@ -49,6 +49,9 @@ object FirebaseSyncManager {
     private val listeners = mutableListOf<ListenerRegistration>()
     private var authStateListener: FirebaseAuth.AuthStateListener? = null
     private var activeUid: String? = null
+    private var activeListenersForAdmin: Boolean? = null
+    private var ownedRequestsCache: List<ExchangeRequest> = emptyList()
+    private var sentRequestsCache: List<ExchangeRequest> = emptyList()
 
     private val _syncVersion = MutableLiveData(0L)
     val syncVersion: LiveData<Long> = _syncVersion
@@ -93,14 +96,22 @@ object FirebaseSyncManager {
                     val uid = firebaseAuth.currentUser?.uid
 
                     if (uid != activeUid) {
+                        val previousUid = activeUid
                         detachRealtimeListeners()
 
-                        AppDataStore.clearFirebaseCache()
+                        // Chỉ xóa toàn bộ cache khi đăng xuất hoặc đổi sang tài khoản khác;
+                        // tránh xóa mất hồ sơ user vừa được loginWithFirebase cache vào AppDataStore.
+                        if (uid == null || (previousUid != null && previousUid != uid)) {
+                            AppDataStore.clearFirebaseCache()
+                        }
 
                         activeUid = uid
+                        activeListenersForAdmin = null
 
                         if (uid != null) {
-                            attachRealtimeListeners(db)
+                            val cachedUser = AppDataStore.registeredAccounts
+                                .firstOrNull { it.first.userId == uid }?.first
+                            attachRealtimeListeners(db, uid, cachedUser?.role == "ADMIN")
                         }
 
                         bumpSyncVersion()
@@ -130,6 +141,9 @@ object FirebaseSyncManager {
         }
 
         listeners.clear()
+        ownedRequestsCache = emptyList()
+        sentRequestsCache = emptyList()
+        activeListenersForAdmin = null
     }
     private fun bumpSyncVersion() {
         val next = (_syncVersion.value ?: 0L) + 1L
@@ -148,7 +162,7 @@ object FirebaseSyncManager {
 
         val storedUid = doc.getString("userId")
 
-        if (storedUid != doc.id) {
+        if (storedUid != null && storedUid != doc.id) {
             Log.w(TAG, "User ID không trùng Document ID")
             return null
         }
@@ -183,7 +197,7 @@ object FirebaseSyncManager {
 
         db.collection(COL_USERS)
             .document(uid)
-            .get(Source.SERVER)
+            .get(Source.DEFAULT)
             .addOnSuccessListener { doc ->
 
                 if (FirebaseAuthService.getCurrentUid() != uid) {
@@ -195,6 +209,11 @@ object FirebaseSyncManager {
 
                 if (user != null) {
                     AppDataStore.cacheRemoteUser(user)
+                    // Nâng cấp listener nếu user là ADMIN mà trước đó mới gắn listener kiểu STUDENT
+                    val wantAdmin = user.role == "ADMIN"
+                    if (activeUid == uid && activeListenersForAdmin != wantAdmin) {
+                        attachRealtimeListeners(db, uid, wantAdmin)
+                    }
                 }
 
                 onResult(user)
@@ -261,14 +280,15 @@ object FirebaseSyncManager {
 
 
 
-    private fun attachRealtimeListeners(db: FirebaseFirestore) {
-        val uid = FirebaseAuthService.getCurrentUid()
-            ?: return
+    private fun attachRealtimeListeners(
+        db: FirebaseFirestore,
+        uid: String,
+        isAdmin: Boolean
+    ) {
+        if (FirebaseAuthService.getCurrentUid() != uid) return
 
         detachRealtimeListeners()
-
-        listeners.forEach { it.remove() }
-        listeners.clear()
+        activeListenersForAdmin = isAdmin
 
         listeners += db.collection(COL_CATEGORIES)
             .addSnapshotListener { snap, err ->
@@ -286,8 +306,11 @@ object FirebaseSyncManager {
                     val desc = doc.getString("description").orEmpty()
                     CategoryItem(id = id, name = name, description = desc)
                 }
-                AppDataStore.replaceCategoriesFromRemote(remoteCategories)
-                bumpSyncVersion()
+                // Giữ 4 danh mục mặc định nếu collection categories trên Firestore chưa được seed
+                if (remoteCategories.isNotEmpty()) {
+                    AppDataStore.replaceCategoriesFromRemote(remoteCategories)
+                    bumpSyncVersion()
+                }
             }
 
         listeners += db.collection(COL_USERS)
@@ -340,36 +363,46 @@ object FirebaseSyncManager {
                 bumpSyncVersion()
             }
 
-        listeners += db.collection(COL_REQUESTS)
-            .orderBy("createdAt", Query.Direction.DESCENDING)
-            .addSnapshotListener { snap, err ->
-                if (err != null || snap == null) return@addSnapshotListener
-                val remoteRequests = snap.documents.mapNotNull { doc ->
-                    val reqId = doc.getString("requestId") ?: doc.id
-                    val postId = doc.getString("postId") ?: return@mapNotNull null
-                    ExchangeRequest(
-                        requestId = reqId,
-                        postId = postId,
-                        postTitle = doc.getString("postTitle").orEmpty(),
-                        postImageUrl = doc.getString("postImageUrl").orEmpty(),
-                        pickupLocation = doc.getString("pickupLocation").orEmpty(),
-                        ownerId = doc.getString("ownerId").orEmpty(),
-                        ownerName = doc.getString("ownerName").orEmpty(),
-                        ownerPhone = doc.getString("ownerPhone").orEmpty(),
-                        requesterId = doc.getString("requesterId").orEmpty(),
-                        requesterName = doc.getString("requesterName").orEmpty(),
-                        requesterStudentId = doc.getString("requesterStudentId").orEmpty(),
-                        requesterClass = doc.getString("requesterClass").orEmpty(),
-                        requesterPhone = doc.getString("requesterPhone").orEmpty(),
-                        message = doc.getString("message").orEmpty(),
-                        requestStatus = doc.getString("requestStatus") ?: RequestStatus.PENDING,
-                        rejectReason = doc.getString("rejectReason").orEmpty(),
-                        createdAt = doc.getLong("createdAt") ?: System.currentTimeMillis()
-                    )
+        if (isAdmin) {
+            listeners += db.collection(COL_REQUESTS)
+                .orderBy("createdAt", Query.Direction.DESCENDING)
+                .addSnapshotListener { snap, err ->
+                    if (err != null) {
+                        Log.w(TAG, "Admin requests listener lỗi", err)
+                        return@addSnapshotListener
+                    }
+                    if (snap == null) return@addSnapshotListener
+                    val remoteRequests = snap.documents.mapNotNull { documentToRequest(it) }
+                    AppDataStore.replaceRequestsFromRemote(remoteRequests)
+                    bumpSyncVersion()
                 }
-                AppDataStore.replaceRequestsFromRemote(remoteRequests)
-                bumpSyncVersion()
-            }
+        } else {
+            // Firestore Rules chỉ cho phép đọc request có ownerId == uid hoặc requesterId == uid.
+            // Tách 2 query có điều kiện whereEqualTo để vừa đúng Rules vừa không cần tạo composite index.
+            listeners += db.collection(COL_REQUESTS)
+                .whereEqualTo("ownerId", uid)
+                .addSnapshotListener { snap, err ->
+                    if (err != null) {
+                        Log.w(TAG, "Owner requests listener lỗi", err)
+                        return@addSnapshotListener
+                    }
+                    if (snap == null) return@addSnapshotListener
+                    ownedRequestsCache = snap.documents.mapNotNull { documentToRequest(it) }
+                    publishMergedRequests()
+                }
+
+            listeners += db.collection(COL_REQUESTS)
+                .whereEqualTo("requesterId", uid)
+                .addSnapshotListener { snap, err ->
+                    if (err != null) {
+                        Log.w(TAG, "Requester requests listener lỗi", err)
+                        return@addSnapshotListener
+                    }
+                    if (snap == null) return@addSnapshotListener
+                    sentRequestsCache = snap.documents.mapNotNull { documentToRequest(it) }
+                    publishMergedRequests()
+                }
+        }
 
 
         listeners += db.collection(COL_FAVORITES)
@@ -401,6 +434,39 @@ object FirebaseSyncManager {
                 bumpSyncVersion()
             }
 
+    }
+
+    private fun documentToRequest(doc: DocumentSnapshot): ExchangeRequest? {
+        val reqId = doc.getString("requestId") ?: doc.id
+        val postId = doc.getString("postId") ?: return null
+        return ExchangeRequest(
+            requestId = reqId,
+            postId = postId,
+            postTitle = doc.getString("postTitle").orEmpty(),
+            postImageUrl = doc.getString("postImageUrl").orEmpty(),
+            pickupLocation = doc.getString("pickupLocation").orEmpty(),
+            ownerId = doc.getString("ownerId").orEmpty(),
+            ownerName = doc.getString("ownerName").orEmpty(),
+            ownerPhone = doc.getString("ownerPhone").orEmpty(),
+            requesterId = doc.getString("requesterId").orEmpty(),
+            requesterName = doc.getString("requesterName").orEmpty(),
+            requesterStudentId = doc.getString("requesterStudentId").orEmpty(),
+            requesterClass = doc.getString("requesterClass").orEmpty(),
+            requesterPhone = doc.getString("requesterPhone").orEmpty(),
+            message = doc.getString("message").orEmpty(),
+            requestStatus = doc.getString("requestStatus") ?: RequestStatus.PENDING,
+            rejectReason = doc.getString("rejectReason").orEmpty(),
+            createdAt = doc.getLong("createdAt") ?: System.currentTimeMillis()
+        )
+    }
+
+    private fun publishMergedRequests() {
+        val merged = (ownedRequestsCache + sentRequestsCache)
+            .associateBy { it.requestId }
+            .values
+            .sortedByDescending { it.createdAt }
+        AppDataStore.replaceRequestsFromRemote(merged)
+        bumpSyncVersion()
     }
 
     fun syncUser(user: User) {

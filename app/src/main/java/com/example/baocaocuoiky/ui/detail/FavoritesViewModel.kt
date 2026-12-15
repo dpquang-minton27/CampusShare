@@ -27,6 +27,8 @@ class FavoritesViewModel(application: Application) : AndroidViewModel(applicatio
     private val _favoriteRows = MutableLiveData<List<FavoritePostRow>>()
     val favoriteRows: LiveData<List<FavoritePostRow>> = _favoriteRows
 
+    val syncVersion: LiveData<Long> = postRepository.syncVersion
+
     fun loadFavorites() {
         val viewerId = sessionRepository.getCurrentUser()?.userId
         if (viewerId == null) {

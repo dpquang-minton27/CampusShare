@@ -40,6 +40,8 @@ class SearchViewModel(
     )
     val uiState: LiveData<SearchUiState> = _uiState
 
+    val syncVersion: LiveData<Long> = postRepository.syncVersion
+
     fun currentFilters(): SearchFilters = _uiState.value?.filters ?: SearchFilters()
 
     fun updateFilters(transform: (SearchFilters) -> SearchFilters) {

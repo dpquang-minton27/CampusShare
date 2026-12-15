@@ -21,6 +21,8 @@ class HomeViewModel(
     
     private val _searchQuery = MutableLiveData<String>("")
     val searchQuery: LiveData<String> = _searchQuery
+
+    val syncVersion: LiveData<Long> = postRepository.syncVersion
     
     fun selectCategory(categoryId: String?) {
         _selectedCategoryId.value = categoryId

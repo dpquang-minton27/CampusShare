@@ -38,6 +38,8 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
     private val _stats = MutableLiveData<AdminStats>()
     val stats: LiveData<AdminStats> = _stats
 
+    val syncVersion: LiveData<Long> = postRepository.syncVersion
+
     fun loadPosts() {
         _posts.value = mapToRows(postRepository.getAllPosts())
         updateStats()

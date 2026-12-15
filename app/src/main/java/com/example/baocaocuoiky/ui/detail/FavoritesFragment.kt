@@ -43,6 +43,9 @@ class FavoritesFragment : Fragment() {
             adapter.submitList(rows.toList())
             binding.tvEmptyFav.visibility = if (rows.isEmpty()) View.VISIBLE else View.GONE
         }
+        viewModel.syncVersion.observe(viewLifecycleOwner) {
+            viewModel.loadFavorites()
+        }
         
         binding.btnFavBack.setOnClickListener {
             (activity as? MainActivity)?.openHomeTab()

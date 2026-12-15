@@ -71,6 +71,9 @@ class HomeFragment : Fragment() {
             setCatActive(binding.bgCatPersonal, binding.icCatPersonal, binding.tvCatPersonal, catId == "study")
             setCatActive(binding.bgCatAll, binding.icCatAll, binding.tvCatAll, catId == null)
         }
+        viewModel.syncVersion.observe(viewLifecycleOwner) {
+            viewModel.loadPosts()
+        }
 
         binding.btnCreatePost.setOnClickListener {
             startActivity(Intent(requireContext(), CreatePostActivity::class.java))

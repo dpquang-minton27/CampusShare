@@ -51,6 +51,9 @@ class AdminDashboardActivity : AppCompatActivity() {
             userAdapter.updateData(users)
             updateEmptyState()
         }
+        viewModel.syncVersion.observe(this) {
+            refreshUI()
+        }
 
         postAdapter = AdminPostAdapter(
             items = emptyList(),

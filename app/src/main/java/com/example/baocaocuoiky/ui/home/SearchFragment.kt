@@ -65,6 +65,9 @@ class SearchFragment : Fragment() {
             binding.tvConditionLabel.text = "${state.filters.minCondition}%"
             updateConditionPreset(state.filters.minCondition)
         }
+        viewModel.syncVersion.observe(viewLifecycleOwner) {
+            viewModel.refresh()
+        }
 
         binding.edtSearchQuery.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
