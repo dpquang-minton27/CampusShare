@@ -1,7 +1,7 @@
 name: CampusShare Firebase verification
 on:
   push:
-    branches: ["audit/firebase-**"]
+    branches: ["audit/firebase-**", "codex/campusshare-final-submission-20261215"]
   workflow_dispatch:
 permissions:
   contents: read
@@ -36,12 +36,41 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: local-domain-unit-tests
-          path: app/build/reports/tests/testDebugUnitTest/
+          path: |
+            app/build/reports/tests/testDebugUnitTest/
+            app/build/test-results/testDebugUnitTest/
       - name: Build actual Firebase APK and AAB
         if: ${{ !cancelled() }}
         run: |
           test -f app/google-services.json
           ./gradlew --no-daemon --stacktrace -PcampusshareBackend=firebase :app:assembleDebug :app:lintDebug :app:bundleDebug
+      - name: Package clean source archive
+        shell: bash
+        run: |
+          python - <<'PY'
+          import pathlib
+          import subprocess
+          import zipfile
+
+          tracked = subprocess.check_output(["git", "ls-files"], text=True).splitlines()
+          excluded_dirs = {".git", ".idea", ".gradle", "build", "node_modules", "submission", "submission-input"}
+          excluded_names = {"local.properties", "build.log", "build_err.log", "build_log.txt", "build_output.txt"}
+          excluded_suffixes = {".log", ".bak", ".tmp", ".iml", ".jks", ".keystore", ".apk", ".aab", ".pem", ".p12", ".pfx", ".key"}
+
+          with zipfile.ZipFile("CampusShare_Nhom10_Final_Source.zip", "w", zipfile.ZIP_DEFLATED) as archive:
+              for raw in tracked:
+                  if not raw:
+                      continue
+                  path = pathlib.PurePosixPath(raw)
+                  if any(part in excluded_dirs for part in path.parts):
+                      continue
+                  if path.name in excluded_names or path.suffix.lower() in excluded_suffixes:
+                      continue
+                  lowered = path.name.lower()
+                  if "service-account" in lowered or "private-key" in lowered:
+                      continue
+                  archive.write(raw, raw)
+          PY
       - name: Upload Firebase build outputs
         if: always()
         uses: actions/upload-artifact@v4
@@ -51,6 +80,9 @@ jobs:
             app/build/outputs/apk/debug/app-debug.apk
             app/build/outputs/bundle/debug/app-debug.aab
             app/build/reports/lint-results-debug.html
+            app/build/reports/lint-results-debug.xml
+            app/build/reports/lint-results-debug.sarif
+            CampusShare_Nhom10_Final_Source.zip
   firestore-rules:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -63,13 +95,13 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - run: npm --prefix rules-tests install --no-audit --no-fund
-      - name: Test Firestore security and realtime on isolated demo emulator
+      - run: npm --prefix rules-tests ci --no-audit --no-fund
+      - name: Test Firestore and Storage security on isolated demo emulators
         run: |
           set -o pipefail
-          npx --yes firebase-tools@14 emulators:exec --project demo-campusshare-p0-test --only firestore "npm --prefix rules-tests test" 2>&1 | tee firestore-rules-test.log
+          npx --yes firebase-tools@14 emulators:exec --project demo-campusshare-p0-test --only firestore,storage "npm --prefix rules-tests test" 2>&1 | tee firestore-rules-test.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: firestore-emulator-test-report
+          name: firebase-emulator-test-report
           path: firestore-rules-test.log

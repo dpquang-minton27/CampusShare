@@ -31,7 +31,8 @@ Mật khẩu CampusShare không phải mật khẩu Outlook. Không gửi mật 
 ## Build đúng backend
 Backend mặc định của nhánh Firebase là Firebase. Lệnh Windows:
 ```powershell
-.\gradlew.bat -PcampusshareBackend=firebase :app:assembleDebug :app:testDebugUnitTest :app:lintDebug :app:bundleDebug
+.\gradlew.bat -PcampusshareBackend=local :app:testDebugUnitTest
+.\gradlew.bat -PcampusshareBackend=firebase :app:assembleDebug :app:lintDebug :app:bundleDebug
 ```
 APK: `app/build/outputs/apk/debug/app-debug.apk`
 AAB: `app/build/outputs/bundle/debug/app-debug.aab`
@@ -45,6 +46,17 @@ Chỉ dùng `-PcampusshareBackend=local` để chạy bộ unit test local độ
 - B xác nhận trạng thái ACCEPTED và nội dung liên hệ chỉ hiện sau khi yêu cầu được chấp nhận.
 - Thử đăng xuất/đăng nhập lại; kiểm tra bài đăng vẫn tồn tại trên Firestore.
 - Ghi lại ảnh/video và mã commit APK đang chạy.
+
+## Kiểm thử Rules trên Emulator cô lập
+
+Chạy cả Firestore Emulator và Storage Emulator bằng project demo, không dùng dữ liệu production:
+
+```powershell
+npm --prefix rules-tests ci --no-audit --no-fund
+npx --yes firebase-tools@14 emulators:exec --project demo-campusshare-p0-test --only firestore,storage "npm --prefix rules-tests test"
+```
+
+Bộ test kiểm tra quyền truy cập Firestore, đồng bộ snapshot và Storage Rules (UID sở hữu, email xác minh, tài khoản bị khóa, MIME, dung lượng và xóa tệp). Kết quả Emulator không thay thế kiểm thử Firebase Cloud trên thiết bị thật.
 
 ## Rules deployment
 Rules trong repository phải được kiểm tra bằng Firebase Emulator trước khi triển khai. Lệnh deploy sẽ ghi đè rules hiện tại của project bằng nội dung trong repository; chỉ nhóm trưởng/chủ project có quyền mới nên thực hiện sau khi đối chiếu bản đang chạy:

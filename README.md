@@ -1,4 +1,4 @@
-> **Nhánh nghiệm thu Firebase của nhóm:** xem [hướng dẫn bàn giao và kiểm thử hai thiết bị](docs/firebase/GROUP_HANDOFF.md). Bản SQLite cá nhân được giữ riêng. Tài khoản demo bên dưới chỉ dùng chế độ local; không phải tài khoản Firebase thật.
+> **Bản bàn giao Nhóm 10** dùng nhánh `codex/campusshare-final-submission-20261215`. Xem [ma trận nghiệm thu](docs/submission/MANUAL_TEST_MATRIX.md) và [đối chiếu Git](docs/submission/SOURCE_AUDIT.md). Bản SQLite cá nhân nằm ở nhánh riêng. Tài khoản demo bên dưới chỉ dùng cho Debug local.
 
 # CampusShare — Ứng dụng Trao đổi và Cho tặng Đồ dùng Sinh viên
 
@@ -16,7 +16,7 @@
 
 - **Nền tảng:** Android (`minSdk = 24`, `compileSdk = 36`, `targetSdk = 36`), Kotlin, Java 11, Gradle Kotlin DSL.
 - **Kiến trúc:** **MVVM (Model – View – ViewModel) + Repository Pattern** với luồng dữ liệu một chiều:
-  `UI (Activity / Fragment / Adapter) → ViewModel (LiveData) → Repository → Local Data Source`
+  `UI (Activity / Fragment / Adapter) → ViewModel (LiveData) → Repository → Firebase hoặc AppDataStore`
 - **Giao diện:** Material Design 3, XML Layout, **View Binding 100%** (không sử dụng `findViewById`), Glide 4.16.0.
 - **Lưu trữ dữ liệu & Đồng bộ nhiều thiết bị (Phương án B):** Tích hợp **Firebase Authentication + Cloud Firestore (bật Offline Persistence + Realtime Sync) + Firebase Storage** (`data/remote/`), chế độ local chỉ được chọn tường minh bằng `-PcampusshareBackend=local` cho Debug, không tự fallback khi Firebase lỗi. Kèm bộ Security Rules (`docs/firebase/firestore.rules`, `docs/firebase/storage.rules`, `docs/firebase/FIREBASE_SETUP.md`) và lược đồ SQL tham chiếu (`docs/database/schema.sql`, `docs/database/seed.sql`).
 - **Gói mã nguồn chính (`com.example.baocaocuoiky`):**
@@ -37,24 +37,32 @@
 ### Yêu cầu môi trường
 - **Android Studio** (bản mới nhất hỗ trợ AGP 9.x & Gradle 9.x)
 - **JDK 21** (khuyến nghị chọn **Embedded JDK 21** trong *Settings → Build, Execution, Deployment → Build Tools → Gradle*)
-- **Android SDK Platform 36** và máy ảo Emulator API 26 trở lên (khuyến nghị API 35/36) hoặc điện thoại Android thật.
+- **Android SDK Platform 36**, Platform Tools, Gradle Wrapper 9.6.0 và thiết bị Android API 24 trở lên. Với Firebase Emulator, cần Node.js 22+, npm và JDK 21.
 
 ### Các bước chạy trên Android Studio
-1. Giải nén thư mục mã nguồn (hoặc `git clone -b merge-baocaocuoiky https://github.com/dpquang-minton27/CampusShare.git`).
+1. Giải nén source ZIP hoặc chạy `git clone -b codex/campusshare-final-submission-20261215 https://github.com/dpquang-minton27/CampusShare.git`.
 2. Mở Android Studio → chọn **File → Open** → chọn thư mục dự án chứa tệp `settings.gradle.kts`.
-3. **Bắt buộc cho bản Firebase của nhóm:** Chép tệp `google-services.json` từ Firebase Console vào `app/google-services.json` theo hướng dẫn tại `docs/firebase/FIREBASE_SETUP.md`.
+3. `app/google-services.json` đã chứa cấu hình Android client cho project `campusshare-ute`, application ID `com.example.baocaocuoiky`. Khi cần xác minh cấu hình và quyền truy cập, xem [Firebase setup](docs/firebase/FIREBASE_SETUP.md).
 4. Chờ **Gradle Sync** hoàn tất, chọn máy ảo Emulator (hoặc thiết bị Android qua USB Debugging) và nhấn **Run ▶**.
 
 ### Các lệnh Gradle (Windows PowerShell)
 ```powershell
-# Biên dịch APK Debug và chạy toàn bộ 22 ca kiểm thử đơn vị nghiệp vụ JUnit 4
-.\gradlew.bat :app:assembleDebug :app:testDebugUnitTest
+# Kiểm thử nghiệp vụ local
+.\gradlew.bat -PcampusshareBackend=local :app:testDebugUnitTest
 
-# Đóng gói tệp Android App Bundle (.aab) bản Debug
-.\gradlew.bat :app:bundleDebug
+# APK, lint và AAB của cùng bản Firebase
+.\gradlew.bat -PcampusshareBackend=firebase :app:assembleDebug :app:lintDebug :app:bundleDebug
+
+# Rules trên Firestore Emulator cô lập
+npm --prefix rules-tests ci --no-audit --no-fund
+npx --yes firebase-tools@14 emulators:exec --project demo-campusshare-p0-test --only firestore,storage "npm --prefix rules-tests test"
 ```
 - APK đầu ra: `app/build/outputs/apk/debug/app-debug.apk`
 - AAB đầu ra: `app/build/outputs/bundle/debug/app-debug.aab` (để xuất bản Release có ký số, dùng **Build → Generate Signed App Bundle / APK...** trong Android Studio).
+- Cài APK bằng `adb install -r app/build/outputs/apk/debug/app-debug.apk`. Kiểm tra `adb devices` trước khi cài. AAB dùng cho đóng gói, còn APK dùng để cài trực tiếp.
+- Gradle cần JDK 21 và Android SDK Platform 36. Đặt `ANDROID_HOME` tới SDK hoặc dùng `sdk.dir` trong `local.properties` của máy.
+- Firebase cần tài khoản sinh viên thật dùng email `@sv.ute.udn.vn` đã xác minh. Nếu chưa nhận thư, kiểm tra mục Junk/Other của Outlook và đăng nhập lại để gửi lại liên kết. Quản trị viên do chủ project cấp quyền.
+- Nếu upload ảnh thất bại, kiểm tra kết nối, kích thước ảnh, quyền Storage và tình trạng bucket với chủ project. Xem ma trận nghiệm thu trước khi xác nhận đồng bộ Internet trên hai điện thoại.
 
 ---
 

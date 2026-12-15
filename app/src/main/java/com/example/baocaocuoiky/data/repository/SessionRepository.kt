@@ -84,8 +84,10 @@ class SessionRepository(context: Context) {
         }
 
         FirebaseSyncManager.getUserByUid(uid) { user ->
-
             when {
+                FirebaseAuthService.getCurrentUid() != uid -> {
+                    onResult(SessionRestoreResult.None)
+                }
                 user == null -> {
                     clearSession()
 
@@ -100,7 +102,8 @@ class SessionRepository(context: Context) {
                     )
                 }
 
-                user.role !in setOf("ADMIN", "STUDENT") -> {
+                user.role !in setOf("ADMIN", "STUDENT") ||
+                    !user.email.equals(FirebaseAuthService.getCurrentEmail(), ignoreCase = true) -> {
                     clearSession()
 
                     onResult(SessionRestoreResult.None)

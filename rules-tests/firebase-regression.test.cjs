@@ -22,6 +22,7 @@ test('CampusShare: owner boundaries, immutable counters, request states, favorit
           avatarUrl:'', greenPoints:50, role:'STUDENT', isLocked:uid==='u3', updatedAt:now
         });
       }
+      await setDoc(doc(db,'users','admin'), { role:'ADMIN', isLocked:false });
       await setDoc(doc(db,'posts','p_reg'), {
         postId:'p_reg', ownerId:'u1', ownerName:'u1', ownerClass:'K26',
         categoryId:'books', categoryName:'Books', title:'Calculus book',
@@ -38,11 +39,14 @@ test('CampusShare: owner boundaries, immutable counters, request states, favorit
     const u1=env.authenticatedContext('u1',{email:'u1@sv.ute.udn.vn',email_verified:true}).firestore();
     const u2=env.authenticatedContext('u2',{email:'u2@sv.ute.udn.vn',email_verified:true}).firestore();
     const locked=env.authenticatedContext('u3',{email:'u3@sv.ute.udn.vn',email_verified:true}).firestore();
+    const admin=env.authenticatedContext('admin',{email:'admin@ute.udn.vn',email_verified:true}).firestore();
     await assertFails(getDoc(doc(u2,'users','u1')));
     await assertFails(getDoc(doc(locked,'posts','p_reg')));
     await assertFails(updateDoc(doc(u2,'posts','p_reg'),{title:'Unauthorized edit'}));
     await assertFails(updateDoc(doc(u1,'posts','p_reg'),{requestCount:999}));
     await assertFails(updateDoc(doc(u1,'posts','p_reg'),{title:'X'}));
+    await assertFails(updateDoc(doc(u1,'posts','p_reg'),{imageUrls:['content://local/photo']}));
+    await assertFails(updateDoc(doc(u1,'posts','p_reg'),{ownerZalo:'0900000000'}));
     await assertSucceeds(updateDoc(doc(u1,'posts','p_reg'),{title:'Calculus updated', updatedAt:now+1}));
     await assertFails(updateDoc(doc(u1,'users','u1'),{greenPoints:1000}));
     await assertFails(setDoc(doc(u1,'favorites','u1'),{userId:'u1',postIds:'not a list'}));
@@ -54,6 +58,15 @@ test('CampusShare: owner boundaries, immutable counters, request states, favorit
       requestStatus:'CANCELLED', updatedAt:now+1
     }));
     await assertFails(updateDoc(doc(u2,'requests','req_p_reg_u2'),{requestStatus:'PENDING'}));
+    await assertFails(updateDoc(doc(admin,'users','u2'),{role:'ADMIN'}));
+    await assertSucceeds(updateDoc(doc(admin,'users','u3'),{isLocked:false,updatedAt:now+1}));
+    await assertFails(updateDoc(doc(admin,'posts','p_reg'),{requestCount:42}));
+    await assertSucceeds(updateDoc(doc(admin,'posts','p_reg'),{
+      postStatus:'HIDDEN',hiddenBy:'ADMIN',hiddenFromStatus:'AVAILABLE',updatedAt:now+1
+    }));
+    await assertFails(updateDoc(doc(u1,'posts','p_reg'),{
+      postStatus:'AVAILABLE',hiddenBy:null,hiddenFromStatus:null,updatedAt:now+2
+    }));
   } finally {
     await env.cleanup();
   }

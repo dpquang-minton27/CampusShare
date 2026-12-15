@@ -79,7 +79,27 @@ service cloud.firestore {
         && data.conditionPercent is int && data.conditionPercent >= 0 && data.conditionPercent <= 100
         && data.pickupLocation is string && data.pickupLocation.size() >= 1
         && data.postType in ['GIVE_AWAY', 'EXCHANGE']
-        && data.imageUrls is list && data.imageUrls.size() <= 3;
+        && data.imageUrl is string && (data.imageUrl == '' || httpsUrl(data.imageUrl))
+        && data.imageUrls is list && data.imageUrls.size() <= 3
+        && (data.imageUrls.size() < 1 || httpsUrl(data.imageUrls[0]))
+        && (data.imageUrls.size() < 2 || httpsUrl(data.imageUrls[1]))
+        && (data.imageUrls.size() < 3 || httpsUrl(data.imageUrls[2]));
+    }
+    function httpsUrl(value) {
+      return value is string && value.matches('https://[^ ]+');
+    }
+    function adminModeratesPost() {
+      return (
+        resource.data.postStatus == 'PENDING'
+        && request.resource.data.postStatus == 'AVAILABLE'
+        && changesOnly(['postStatus','updatedAt'])
+      ) || (
+        resource.data.postStatus in ['PENDING','AVAILABLE']
+        && request.resource.data.postStatus == 'HIDDEN'
+        && request.resource.data.hiddenBy == 'ADMIN'
+        && request.resource.data.hiddenFromStatus == resource.data.postStatus
+        && changesOnly(['postStatus','hiddenBy','hiddenFromStatus','updatedAt'])
+      );
     }
     function ownerContentEdit() {
       return validPostContent(request.resource.data) && changesOnly([
@@ -127,7 +147,11 @@ service cloud.firestore {
           'userId','fullName','studentId','className','email','phone',
           'zaloPhone','avatarUrl','greenPoints','role','isLocked','updatedAt'
         ]);
-      allow update: if admin() || (
+      allow update: if (
+        admin() && uid != request.auth.uid && resource.data.role == 'STUDENT'
+        && request.resource.data.isLocked is bool
+        && changesOnly(['isLocked','updatedAt'])
+      ) || (
         active() && request.auth.uid == uid
         && request.resource.data.userId == resource.data.userId
         && request.resource.data.role == resource.data.role
@@ -145,7 +169,7 @@ service cloud.firestore {
 
     match /publicProfiles/{uid} {
       allow read: if active();
-      allow create, update: if admin() || (
+      allow create, update: if (
         signedIn() && request.auth.uid == uid
         && request.resource.data.userId == uid
         && request.resource.data.keys().hasOnly([
@@ -172,11 +196,16 @@ service cloud.firestore {
         && request.resource.data.postType in ['GIVE_AWAY','EXCHANGE']
         && request.resource.data.requestCount == 0
         && request.resource.data.acceptedRequestId == null
-        && !('ownerPhone' in request.resource.data)
-        && request.resource.data.imageUrls is list
-        && request.resource.data.imageUrls.size() <= 3
+        && request.resource.data.get('hiddenBy', null) == null
+        && request.resource.data.get('hiddenFromStatus', null) == null
+        && request.resource.data.keys().hasOnly([
+          'postId','ownerId','ownerName','ownerClass','categoryId','categoryName',
+          'title','description','conditionPercent','pickupLocation','imageUrl','imageUrls',
+          'postType','postStatus','exchangeNote','requestCount','createdAt',
+          'hiddenBy','hiddenFromStatus','acceptedRequestId','updatedAt'
+        ])
         && validPostContent(request.resource.data);
-      allow update: if admin() || (
+      allow update: if (admin() && adminModeratesPost()) || (
         active()
         && resource.data.ownerId == request.auth.uid
         && request.resource.data.ownerId == resource.data.ownerId
