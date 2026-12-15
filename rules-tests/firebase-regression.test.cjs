@@ -3,7 +3,7 @@ const test = require('node:test');
 const fs = require('node:fs');
 const path = require('node:path');
 const { initializeTestEnvironment, assertFails, assertSucceeds } = require('@firebase/rules-unit-testing');
-const { doc, setDoc, getDoc, updateDoc } = require('firebase/firestore');
+const { doc, setDoc, getDoc, updateDoc, onSnapshot } = require('firebase/firestore');
 
 test('CampusShare: owner boundaries, immutable counters, request states, favorites', async () => {
   const rules = fs.readFileSync(path.resolve(__dirname, '../docs/firebase/firestore.rules'), 'utf8');
@@ -54,6 +54,70 @@ test('CampusShare: owner boundaries, immutable counters, request states, favorit
       requestStatus:'CANCELLED', updatedAt:now+1
     }));
     await assertFails(updateDoc(doc(u2,'requests','req_p_reg_u2'),{requestStatus:'PENDING'}));
+  } finally {
+    await env.cleanup();
+  }
+});
+
+
+// Two independent authenticated clients; no production account or data.
+test('Realtime: a second client receives a valid post edit from its owner', async () => {
+  const rules = fs.readFileSync(path.resolve(__dirname, '../docs/firebase/firestore.rules'), 'utf8');
+  const env = await initializeTestEnvironment({
+    projectId: 'demo-campusshare-p0-test',
+    firestore: { rules, host: '127.0.0.1', port: 8080 }
+  });
+  let unsubscribe = () => {};
+  try {
+    await env.clearFirestore();
+    const now = Date.now();
+    await env.withSecurityRulesDisabled(async ctx => {
+      const db = ctx.firestore();
+      for (const uid of ['a','b']) {
+        await setDoc(doc(db,'users',uid), {
+          userId:uid, email:uid+'@sv.ute.udn.vn', fullName:uid,
+          studentId:uid+'-student', className:'K26', phone:'', zaloPhone:'',
+          avatarUrl:'', greenPoints:50, role:'STUDENT', isLocked:false, updatedAt:now
+        });
+      }
+      await setDoc(doc(db,'posts','p_live'), {
+        postId:'p_live',ownerId:'a',ownerName:'a',ownerClass:'K26',
+        categoryId:'books',categoryName:'Books',title:'Original book',
+        description:'Book in good condition',conditionPercent:80,pickupLocation:'Campus',
+        imageUrl:'',imageUrls:[],postType:'GIVE_AWAY',postStatus:'AVAILABLE',
+        exchangeNote:'',requestCount:0,acceptedRequestId:null,createdAt:now,
+        updatedAt:now,hiddenBy:null,hiddenFromStatus:null
+      });
+    });
+    const a = env.authenticatedContext('a',{email:'a@sv.ute.udn.vn',email_verified:true}).firestore();
+    const b = env.authenticatedContext('b',{email:'b@sv.ute.udn.vn',email_verified:true}).firestore();
+    let readyResolve, readyReject;
+    const ready = new Promise((resolve,reject) => { readyResolve=resolve; readyReject=reject; });
+    let changedResolve, changedReject;
+    const changed = new Promise((resolve,reject) => { changedResolve=resolve; changedReject=reject; });
+    // Attach rejection handlers immediately to avoid an unhandled rejection before the await.
+    changed.catch(() => {});
+    const timer = setTimeout(() => {
+      const error = new Error('Realtime snapshot timeout');
+      readyReject(error);
+      changedReject(error);
+    }, 15000);
+    try {
+      unsubscribe = onSnapshot(doc(b,'posts','p_live'), snap => {
+        const title = snap.data()?.title;
+        if (title === 'Original book') readyResolve();
+        if (title === 'Updated book from client A') changedResolve();
+      }, error => { readyReject(error); changedReject(error); });
+      await ready;
+      await assertSucceeds(updateDoc(doc(a,'posts','p_live'),{
+        title:'Updated book from client A',updatedAt:now+1
+      }));
+      await changed;
+      await assertFails(updateDoc(doc(b,'posts','p_live'),{title:'Unauthorized client B edit'}));
+    } finally {
+      clearTimeout(timer);
+      unsubscribe();
+    }
   } finally {
     await env.cleanup();
   }

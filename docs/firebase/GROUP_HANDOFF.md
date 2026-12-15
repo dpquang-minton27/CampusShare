@@ -1,0 +1,48 @@
+# CampusShare — bàn giao Data/Auth Firebase (Nhóm 10)
+Ngày: 15/12/2026
+
+## Hai bản độc lập
+- Bài nhóm: nhánh `audit/firebase-data-auth-20261215`, backend Firebase tường minh.
+- Bài cá nhân: nhánh `audit/campusshare-ci-20261215`, SQLite local, commit đã kiểm thử `8965eb6fcc6c4a311b76ad9b78af6b6e8cd77b72`.
+- Không merge tự động vào main/develop/merge-baocaocuoiky.
+
+## Cấu hình nhóm
+Dùng dự án Firebase có sẵn `campusshare-ute`, Android application ID `com.example.baocaocuoiky`.
+Không tạo dự án mới. Xác nhận lời mời quyền truy cập Google/Firebase từ nhóm trước khi cấu hình.
+Trong Firebase Console, kiểm tra Authentication Email/Password, Firestore, Storage và quota/billing hiện hành. Không thay đổi gói thanh toán nếu chưa có đồng ý của chủ dự án.
+Kiểm tra tệp `app/google-services.json` khớp app đăng ký. Không đưa service-account key, mật khẩu hoặc token CI vào Git.
+Rules/indexes nằm trong `docs/firebase/`. Chỉ deploy sau khi chủ dự án xác nhận các rules hiện đang chạy và đồng ý thay đổi. Không sử dụng test mode hoặc rules mở công khai.
+Từ terminal có quyền trên đúng dự án, lệnh triển khai (chưa được thực hiện):
+```sh
+firebase deploy --project campusshare-ute --only firestore:rules,firestore:indexes,storage
+```
+
+## Build bản nhóm
+JDK 21, SDK 36 (đồng nhất với toolchain đã kiểm thử của bản audit cá nhân).
+```powershell
+git clone -b audit/firebase-data-auth-20261215 https://github.com/dpquang-minton27/CampusShare.git
+cd CampusShare
+.\gradlew.bat -PcampusshareBackend=firebase :app:assembleDebug
+```
+APK: `app/build/outputs/apk/debug/app-debug.apk`.
+Các tài khoản mẫu local KHÔNG tự trở thành tài khoản Firebase. Tạo tài khoản sinh viên hợp lệ, xác minh email thực; Admin phải do người quản trị cấp quyền trên backend. Không tự cấp quyền Admin từ Android.
+
+## Kiểm thử nghiệm thu thật trên 2 thiết bị
+Ghi kết quả PASS chỉ khi đã quan sát trực tiếp và lưu bằng chứng; mặc định tất cả NOT RUN.
+| ID | Thiết bị A | Thiết bị B | Kỳ vọng |
+|---|---|---|---|
+| E01 | Đăng ký và xác minh email A | Đăng ký và xác minh email B | Hai UID khác nhau |
+| E02 | Đăng nhập A | Đăng nhập B | Hồ sơ chính xác, không lẫn phiên |
+| E03 | Đăng bài mới có ảnh | Mở trang chủ | B thấy bài và ảnh mới |
+| E04 | Sửa tiêu đề | Quan sát chi tiết bài | B nhận nội dung mới |
+| E05 | Mở danh sách yêu cầu | Gửi yêu cầu nhận đồ | A nhận yêu cầu B |
+| E06 | Chấp nhận yêu cầu | Mở yêu cầu của tôi | B thấy ACCEPTED, trạng thái bài và liên hệ cập nhật |
+| E07 | Thử duyệt lại yêu cầu | Quan sát điểm | Không cộng điểm trùng |
+| E08 | Đăng xuất A | B vẫn đăng nhập | Không xóa phiên của B |
+| E09 | Đổi avatar A | Đăng nhập A trên thiết bị khác sau khi thoát B | Avatar HTTPS mới từ Firestore |
+| E10 | Thử bằng tài khoản không phải Admin | Kiểm tra quyền | Không tự tăng điểm, sửa bài người khác, đọc hồ sơ riêng |
+| E11 | Mất mạng, thử đăng bài | Kết nối lại | Không báo thành công nếu ghi/upload chưa xác nhận |
+| E12 | Force-stop rồi mở lại | Kiểm tra dữ liệu online | Hồ sơ và bài đăng đã lưu vẫn có |
+
+## Bằng chứng
+Lưu ảnh hai máy có cùng ID bài và yêu cầu, ảnh trạng thái trước/sau, log CI, APK đúng commit. Che email, số điện thoại cá nhân và token trong ảnh. CI Firestore Emulator không tương đương nghiệm thu cloud thật.

@@ -1,3 +1,5 @@
+> **Nhánh nghiệm thu Firebase của nhóm:** xem [hướng dẫn bàn giao và kiểm thử hai thiết bị](docs/firebase/GROUP_HANDOFF.md). Bản SQLite cá nhân được giữ riêng. Tài khoản demo bên dưới chỉ dùng chế độ local; không phải tài khoản Firebase thật.
+
 # CampusShare — Ứng dụng Trao đổi và Cho tặng Đồ dùng Sinh viên
 
 Ứng dụng di động **Native Android (Kotlin + XML)** thuộc đồ án cuối kỳ học phần **Lập trình trên Thiết bị Di động (126LTTD01)** — Khoa Công nghệ Số, Trường Đại học Sư phạm Kỹ thuật – Đại học Đà Nẵng.
@@ -12,11 +14,11 @@
 
 ## 1. Kiến trúc & Công nghệ
 
-- **Nền tảng:** Android (`minSdk = 24`, `compileSdk = 37`, `targetSdk = 37`), Kotlin, Java 11, Gradle Kotlin DSL.
+- **Nền tảng:** Android (`minSdk = 24`, `compileSdk = 36`, `targetSdk = 36`), Kotlin, Java 11, Gradle Kotlin DSL.
 - **Kiến trúc:** **MVVM (Model – View – ViewModel) + Repository Pattern** với luồng dữ liệu một chiều:
   `UI (Activity / Fragment / Adapter) → ViewModel (LiveData) → Repository → Local Data Source`
 - **Giao diện:** Material Design 3, XML Layout, **View Binding 100%** (không sử dụng `findViewById`), Glide 4.16.0.
-- **Lưu trữ dữ liệu & Đồng bộ nhiều thiết bị (Phương án B):** Tích hợp **Firebase Authentication + Cloud Firestore (bật Offline Persistence + Realtime Sync) + Firebase Storage** (`data/remote/`), đồng thời giữ fallback cục bộ (`AppDataStore` + `SharedPreferences`) để ứng dụng vẫn build và chạy mượt ngay cả khi chưa gắn `app/google-services.json`. Kèm bộ Security Rules (`docs/firebase/firestore.rules`, `docs/firebase/storage.rules`, `docs/firebase/FIREBASE_SETUP.md`) và lược đồ SQL tham chiếu (`docs/database/schema.sql`, `docs/database/seed.sql`).
+- **Lưu trữ dữ liệu & Đồng bộ nhiều thiết bị (Phương án B):** Tích hợp **Firebase Authentication + Cloud Firestore (bật Offline Persistence + Realtime Sync) + Firebase Storage** (`data/remote/`), chế độ local chỉ được chọn tường minh bằng `-PcampusshareBackend=local` cho Debug, không tự fallback khi Firebase lỗi. Kèm bộ Security Rules (`docs/firebase/firestore.rules`, `docs/firebase/storage.rules`, `docs/firebase/FIREBASE_SETUP.md`) và lược đồ SQL tham chiếu (`docs/database/schema.sql`, `docs/database/seed.sql`).
 - **Gói mã nguồn chính (`com.example.baocaocuoiky`):**
   - `data/model`: `User`, `Post` (`PostType`, `PostStatus`), `ExchangeRequest` (`RequestStatus`, `ContactInfo`)
   - `data/local`: `AppDataStore`, `SessionManager`, `ProfileLocalStore`
@@ -35,12 +37,12 @@
 ### Yêu cầu môi trường
 - **Android Studio** (bản mới nhất hỗ trợ AGP 9.x & Gradle 9.x)
 - **JDK 21** (khuyến nghị chọn **Embedded JDK 21** trong *Settings → Build, Execution, Deployment → Build Tools → Gradle*)
-- **Android SDK Platform 37** và máy ảo Emulator API 26 trở lên (khuyến nghị API 35/36) hoặc điện thoại Android thật.
+- **Android SDK Platform 36** và máy ảo Emulator API 26 trở lên (khuyến nghị API 35/36) hoặc điện thoại Android thật.
 
 ### Các bước chạy trên Android Studio
 1. Giải nén thư mục mã nguồn (hoặc `git clone -b merge-baocaocuoiky https://github.com/dpquang-minton27/CampusShare.git`).
 2. Mở Android Studio → chọn **File → Open** → chọn thư mục dự án chứa tệp `settings.gradle.kts`.
-3. *(Tùy chọn để bật đồng bộ Firebase nhiều thiết bị)* Chép tệp `google-services.json` từ Firebase Console vào `app/google-services.json` theo hướng dẫn tại `docs/firebase/FIREBASE_SETUP.md`.
+3. **Bắt buộc cho bản Firebase của nhóm:** Chép tệp `google-services.json` từ Firebase Console vào `app/google-services.json` theo hướng dẫn tại `docs/firebase/FIREBASE_SETUP.md`.
 4. Chờ **Gradle Sync** hoàn tất, chọn máy ảo Emulator (hoặc thiết bị Android qua USB Debugging) và nhấn **Run ▶**.
 
 ### Các lệnh Gradle (Windows PowerShell)

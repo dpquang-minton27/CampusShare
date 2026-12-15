@@ -182,17 +182,17 @@ class SessionRepository(context: Context) {
             return
         }
         fun commit(user: User) {
-            FirestoreCommandService.updateProfileConfirmed(user, uid) { ok, error ->
+            FirestoreCommandService.updateProfileConfirmed(user, uid) confirmed@{ ok, error ->
                 if (FirebaseAuthService.getCurrentUid() != uid) {
                     onComplete(false, "Phiên đăng nhập đã thay đổi")
-                    return@updateProfileConfirmed
+                    return@confirmed
                 }
                 if (ok) {
                     // Firestore is authoritative. Preserve any points/role change received meanwhile.
                     val latest = AppDataStore.registeredAccounts.firstOrNull { it.first.userId == uid }?.first
                     if (latest == null || latest.isLocked) {
                         onComplete(false, "Phiên không còn hợp lệ")
-                        return@updateProfileConfirmed
+                        return@confirmed
                     }
                     val confirmed = latest.copy(
                         fullName = user.fullName, className = user.className,
