@@ -78,7 +78,7 @@ GitHub Actions trên nhánh audit chạy build APK, Unit Test, Lint và AAB. Ch�
 ## 6. Giới hạn
 
 - Không đồng bộ giữa nhiều thiết bị.
-- Không có Firebase Authentication, Firestore hoặc Cloud Storage.
+- Không có Firebase Authentication, Firestore hoặc Cloud Storage. Mã OTP đặt lại mật khẩu hiện được mô phỏng cục bộ và hiển thị trong Toast để kiểm thử; không gửi email thật.
 - Ảnh URL HTTPS từ dữ liệu mẫu có thể không tải khi ngoại tuyến; ảnh người dùng mới chọn được lưu cục bộ.
 - SharedPreferences phù hợp quy mô đồ án/demo offline, không thay thế backend hoặc CSDL production nhiều người dùng.
 - Mật khẩu được băm, nhưng dữ liệu hồ sơ khác vẫn nằm trong sandbox riêng của ứng dụng; đây không phải mã hóa toàn bộ CSDL.
@@ -88,7 +88,7 @@ GitHub Actions trên nhánh audit chạy build APK, Unit Test, Lint và AAB. Ch�
 
 - [ ] Chốt nhánh/commit phát hành với nhóm.
 - [ ] Gradle Sync thành công với JDK 21 và SDK 36.
-- [ ] assembleDebug, testDebugUnitTest, lintDebug và bundleDebug đều thành công.
+- [ ] assembleDebug, testDebugUnitTest, connectedDebugAndroidTest, lintDebug và bundleDebug đều thành công.
 - [ ] Cài APK và kiểm tra 10 luồng thủ công ở mục 5.
 - [ ] Lưu log và APK/AAB từ đúng commit.
 - [ ] Cập nhật báo cáo theo kết quả mới; không dùng số PASS cũ nếu chưa chạy lại.
