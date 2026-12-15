@@ -183,13 +183,23 @@ class SessionRepository(context: Context) {
         }
         fun commit(user: User) {
             FirestoreCommandService.updateProfileConfirmed(user, uid) { ok, error ->
+                if (FirebaseAuthService.getCurrentUid() != uid) {
+                    onComplete(false, "Phiên đăng nhập đã thay đổi")
+                    return@updateProfileConfirmed
+                }
                 if (ok) {
-                    AppDataStore.cacheRemoteUser(user)
-                    SessionManager.saveUser(appContext, user)
-                    ProfileLocalStore.saveProfile(appContext, user)
-                    if (pendingAvatarUri != null) {
-                        ProfileLocalStore.saveAvatar(appContext, uid, pendingAvatarUri)
+                    // Firestore is authoritative. Preserve any points/role change received meanwhile.
+                    val latest = AppDataStore.registeredAccounts.firstOrNull { it.first.userId == uid }?.first
+                    if (latest == null || latest.isLocked) {
+                        onComplete(false, "Phiên không còn hợp lệ")
+                        return@updateProfileConfirmed
                     }
+                    val confirmed = latest.copy(
+                        fullName = user.fullName, className = user.className,
+                        phone = user.phone, zaloPhone = user.zaloPhone, avatarUrl = user.avatarUrl
+                    )
+                    AppDataStore.cacheRemoteUser(confirmed)
+                    SessionManager.saveUser(appContext, confirmed)
                 }
                 onComplete(ok, error)
             }
@@ -225,6 +235,12 @@ class SessionRepository(context: Context) {
     }
 
     fun getAvatarUri(userId: String): Uri? {
+        if (BuildConfig.CAMPUSSHARE_BACKEND == "firebase") {
+            // Never let a previous device-local URI shadow a newer Firestore avatar.
+            return AppDataStore.registeredAccounts.firstOrNull { it.first.userId == userId }
+                ?.first?.avatarUrl?.takeIf { it.startsWith("https://", ignoreCase = true) }
+                ?.let(Uri::parse)
+        }
         return ProfileLocalStore.avatarUri(appContext, userId)
     }
 

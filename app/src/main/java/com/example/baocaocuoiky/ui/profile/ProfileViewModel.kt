@@ -33,14 +33,15 @@ class ProfileViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun updateAvatar(uri: Uri): Boolean {
-        val user = _currentUser.value ?: sessionRepository.getCurrentUser() ?: return false
+        val user = sessionRepository.getCurrentUser() ?: return false
         if (!sessionRepository.grantAvatarRead(uri)) {
             return false
         }
         sessionRepository.updateProfileConfirmed(user, pendingAvatarUri = uri) { ok, error ->
             if (ok) {
-                _avatarUri.postValue(uri)
-                _currentUser.postValue(user)
+                val confirmed = sessionRepository.getCurrentUser()
+                _currentUser.postValue(confirmed)
+                _avatarUri.postValue(confirmed?.let { sessionRepository.getAvatarUri(it.userId) })
             } else {
                 _avatarError.postValue(error ?: "Không cập nhật được ảnh đại diện")
             }

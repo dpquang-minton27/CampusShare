@@ -23,13 +23,13 @@ if (campusshareBackend == "firebase") {
 android {
     namespace = "com.example.baocaocuoiky"
     compileSdk {
-        version = release(37)
+        version = release(36)
     }
 
     defaultConfig {
         applicationId = "com.example.baocaocuoiky"
         minSdk = 24
-        targetSdk = 37
+        targetSdk = 36
         versionCode = 1
         versionName = "1.0"
         buildConfigField("String", "CAMPUSSHARE_BACKEND", "\"$campusshareBackend\"")

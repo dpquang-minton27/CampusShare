@@ -97,7 +97,9 @@ class EditProfileViewModel(application: Application) : AndroidViewModel(applicat
 
         sessionRepository.updateProfileConfirmed(updated, pendingAvatarUri) { ok, error ->
             if (ok) {
-                _currentUser.postValue(updated)
+                val confirmed = sessionRepository.getCurrentUser()
+                _currentUser.postValue(confirmed)
+                _avatarUri.postValue(confirmed?.let { sessionRepository.getAvatarUri(it.userId) })
                 pendingAvatarUri = null
                 _updateResult.postValue(UpdateProfileResult.Success)
             } else {
