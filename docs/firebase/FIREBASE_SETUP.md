@@ -3,12 +3,20 @@
 Dự án đã tích hợp sẵn **Firebase Authentication + Cloud Firestore (Offline Persistence + Realtime Sync) + Firebase Storage** trong mã nguồn (`com.example.baocaocuoiky.data.remote`).
 
 ## 1. Cấu trúc dữ liệu trên Cloud Firestore
-- `users/{userId}`: Hồ sơ sinh viên, Điểm Sống Xanh, `role` (`STUDENT`/`ADMIN`), `isLocked` (không lưu mật khẩu thô).
-- `categories/{categoryId}`: 4 danh mục đồ dùng (`books`, `tech`, `dorm`, `study`).
-- `posts/{postId}`: Bài đăng cho tặng / trao đổi, danh sách `imageUrls` (HTTPS từ Storage), `hiddenBy`, `hiddenFromStatus`.
-- `requests/{requestId}`: Yêu cầu nhận đồ (`PENDING`, `ACCEPTED`, `REJECTED`, `CANCELLED`).
-- `favorites/{userId}`: Danh sách `postIds` yêu thích độc lập theo từng tài khoản.
+- `users/{userId}`: Hồ sơ riêng tư, Điểm Sống Xanh, `role` (`STUDENT`/`ADMIN`), `isLocked` — chỉ chủ tài khoản hoặc Admin được đọc, người dùng không được tự sửa điểm/quyền.
+- `publicProfiles/{userId}`: Hồ sơ công khai (tên hiển thị, lớp, ảnh đại diện, Điểm Sống Xanh; không chứa email/SĐT/Zalo).
+- `categories/{categoryId}`: 4 danh mục đồ dùng (`books`, `tech`, `dorm`, `study`), tự động seed khi Admin kết nối lần đầu.
+- `posts/{postId}`: Bài đăng cho tặng / trao đổi, danh sách `imageUrls` (HTTPS từ Storage), `hiddenBy`, `hiddenFromStatus`, `acceptedRequestId` (không lưu SĐT công khai).
+- `requests/{requestId}`: Yêu cầu nhận đồ với ID xác định `req_{postId}_{requesterUid}` (`PENDING`, `ACCEPTED`, `REJECTED`, `CANCELLED`).
+- `contactShares/{requestId}`: Thông tin liên hệ chỉ chia sẻ cho 2 bên khi yêu cầu được `ACCEPTED`.
+- `favorites/{userId}`: Danh sách `postIds` yêu thích cập nhật nguyên tử bằng `arrayUnion` / `arrayRemove`.
 - `green_point_transactions/{eventKey}`: Nhật ký chống cộng điểm trùng (`CREATE_POST_{postId}`, `ACCEPT_REQUEST_{postId}`).
+
+## 2. Triển khai Rules & Indexes bằng Firebase CLI
+Dự án đã có sẵn `firebase.json`, `docs/firebase/firestore.rules`, `docs/firebase/firestore.indexes.json` và `docs/firebase/storage.rules`:
+```bash
+firebase deploy --only firestore:rules,firestore:indexes,storage
+```
 
 ## 2. Các bước kích hoạt đồng bộ nhiều thiết bị (3 phút)
 1. Truy cập [Firebase Console](https://console.firebase.google.com/) → **Create project** (`CampusShare-UTE`).

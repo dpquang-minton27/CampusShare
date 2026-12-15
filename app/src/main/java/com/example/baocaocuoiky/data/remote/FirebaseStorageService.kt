@@ -6,52 +6,85 @@ import com.google.firebase.storage.FirebaseStorage
 
 /**
  * Kho lưu trữ ảnh dùng chung qua Firebase Storage (Phương án B).
- * Đẩy ảnh local (content:// / file://) lên Cloud Storage để máy khác tải được qua HTTPS URL.
+ * - FB-05: Đường dẫn luôn gắn UID chủ sở hữu (`posts/{ownerUid}/{postId}/...`, `avatars/{uid}/avatar.jpg`)
+ *   khớp chặt với `docs/firebase/storage.rules`.
+ * - FB-13: Khi upload thất bại trong chế độ Firebase, KHÔNG bao giờ trả về URI local (`content://`/`file://`)
+ *   để lưu lên Firestore. Trả lỗi rõ ràng để UI báo người dùng.
  */
 object FirebaseStorageService {
 
     private const val TAG = "FirebaseStorageService"
 
+    fun isRemoteUrl(uriStr: String): Boolean {
+        val trimmed = uriStr.trim()
+        return trimmed.startsWith("http://", ignoreCase = true) ||
+            trimmed.startsWith("https://", ignoreCase = true)
+    }
+
     fun uploadPostImages(
+        ownerUid: String,
         postId: String,
         rawUris: List<String>,
-        onComplete: (List<String>) -> Unit
+        onComplete: (List<String>, String?) -> Unit
     ) {
         if (!FirebaseSyncManager.isFirebaseActive || rawUris.isEmpty()) {
-            onComplete(rawUris)
+            onComplete(rawUris, null)
+            return
+        }
+        val activeUid = FirebaseAuthService.getCurrentUid()
+        if (activeUid.isNullOrBlank() || activeUid != ownerUid) {
+            onComplete(emptyList(), "Phiên đăng nhập Firebase không hợp lệ để tải ảnh.")
             return
         }
         val storage = try {
             FirebaseStorage.getInstance()
         } catch (e: Throwable) {
             Log.w(TAG, "FirebaseStorage chưa sẵn sàng: ${e.message}")
-            onComplete(rawUris)
+            onComplete(emptyList(), "Firebase Storage chưa sẵn sàng. Vui lòng thử lại.")
             return
         }
 
-        val resolved = MutableList(rawUris.size) { rawUris[it] }
+        val resolved = arrayOfNulls<String>(rawUris.size)
         var remaining = rawUris.size
+        var failedCount = 0
+        var firstError: String? = null
         var finished = false
 
         fun markDone() {
-            remaining -= 1
-            if (remaining <= 0 && !finished) {
-                finished = true
-                onComplete(resolved.toList())
+            synchronized(this) {
+                remaining -= 1
+                if (remaining <= 0 && !finished) {
+                    finished = true
+                    if (failedCount > 0) {
+                        onComplete(
+                            emptyList(),
+                            "Tải lên $failedCount ảnh thất bại (${firstError ?: "lỗi kết nối"}). " +
+                                "Vui lòng kiểm tra mạng hoặc xóa ảnh lỗi và thử lại."
+                        )
+                    } else {
+                        val safeRemoteUrls = resolved.filterNotNull().filter { isRemoteUrl(it) }
+                        onComplete(safeRemoteUrls, null)
+                    }
+                }
             }
         }
 
         rawUris.forEachIndexed { index, uriStr ->
-            if (uriStr.startsWith("http://") || uriStr.startsWith("https://")) {
+            if (isRemoteUrl(uriStr)) {
+                resolved[index] = uriStr
                 markDone()
                 return@forEachIndexed
             }
             val parsedUri = runCatching { Uri.parse(uriStr) }.getOrNull()
             if (parsedUri == null) {
+                synchronized(this) {
+                    failedCount += 1
+                    if (firstError == null) firstError = "URI ảnh không hợp lệ"
+                }
                 markDone()
                 return@forEachIndexed
             }
-            val ref = storage.reference.child("posts/$postId/img_$index.jpg")
+            val ref = storage.reference.child("posts/$activeUid/$postId/img_$index.jpg")
             ref.putFile(parsedUri)
                 .continueWithTask { task ->
                     if (!task.isSuccessful) {
@@ -64,7 +97,11 @@ object FirebaseStorageService {
                     markDone()
                 }
                 .addOnFailureListener { e ->
-                    Log.w(TAG, "Upload ảnh $index lỗi, giữ nguyên URI local: ${e.message}")
+                    Log.w(TAG, "Upload ảnh $index lỗi: ${e.message}")
+                    synchronized(this) {
+                        failedCount += 1
+                        if (firstError == null) firstError = e.message
+                    }
                     markDone()
                 }
         }
@@ -75,8 +112,13 @@ object FirebaseStorageService {
             onComplete(null)
             return
         }
+        val activeUid = FirebaseAuthService.getCurrentUid()
+        if (activeUid.isNullOrBlank() || activeUid != userId) {
+            onComplete(null)
+            return
+        }
         try {
-            val ref = FirebaseStorage.getInstance().reference.child("avatars/$userId.jpg")
+            val ref = FirebaseStorage.getInstance().reference.child("avatars/$activeUid/avatar.jpg")
             ref.putFile(avatarUri)
                 .continueWithTask { task ->
                     if (!task.isSuccessful) {

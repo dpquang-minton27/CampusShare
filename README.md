@@ -45,7 +45,7 @@
 
 ### Các lệnh Gradle (Windows PowerShell)
 ```powershell
-# Biên dịch APK Debug và chạy toàn bộ 21 ca kiểm thử đơn vị nghiệp vụ JUnit 4
+# Biên dịch APK Debug và chạy toàn bộ 22 ca kiểm thử đơn vị nghiệp vụ JUnit 4
 .\gradlew.bat :app:assembleDebug :app:testDebugUnitTest
 
 # Đóng gói tệp Android App Bundle (.aab) bản Debug
@@ -69,7 +69,7 @@
 ---
 
 ## 4. Kiểm thử tự động (Unit Test)
-Bộ kiểm thử trong `app/src/test/java/com/example/baocaocuoiky/CampusShareMvvmUnitTest.kt` gồm **21 ca JUnit 4** (tổng 22 ca nếu tính cả `ExampleUnitTest`) bao phủ:
+Bộ kiểm thử trong `app/src/test/java/com/example/baocaocuoiky/CampusShareMvvmUnitTest.kt` gồm **22 ca JUnit 4** (tổng 23 ca nếu tính cả `ExampleUnitTest`) bao phủ:
 - Bộ lọc tìm kiếm 5 tiêu chí (từ khóa không dấu, danh mục, loại tin, độ mới `>= %`, trạng thái không rò rỉ `PENDING`/`HIDDEN`).
 - Lưu đủ trường khi sửa bài, bảo vệ trường bất biến (`ownerId`, `postStatus`, `requestCount`, `createdAt`), chặn xóa bài đã hoàn tất (`TAKEN`/`EXCHANGED`).
 - Ẩn/hiện bài đăng: giữ nguyên trạng thái `PENDING` khi khôi phục, chặn chủ bài tự mở lại bài bị Admin ẩn (`hiddenBy == "ADMIN"`).

@@ -373,19 +373,22 @@ object AppDataStore {
         return favoritesByUser[userId]?.contains(postId) == true
     }
 
+    // FB-09: Cache thông tin liên hệ đã được chia sẻ có kiểm soát cho các giao dịch ACCEPTED
+    private val contactSharesByRequest = mutableMapOf<String, Map<String, String>>()
+
     fun addFavorite(userId: String, postId: String) {
         if (userId.isBlank() || postId.isBlank()) return
         if (posts.none { it.postId == postId }) return
         val userFavs = favoritesByUser.getOrPut(userId) { mutableSetOf() }
         userFavs.add(postId)
-        FirebaseSyncManager.syncFavorites(userId, userFavs)
+        FirebaseSyncManager.addFavoriteRemote(userId, postId)
     }
 
     fun removeFavorite(userId: String, postId: String) {
         if (userId.isBlank()) return
         val userFavs = favoritesByUser[userId] ?: return
         userFavs.remove(postId)
-        FirebaseSyncManager.syncFavorites(userId, userFavs)
+        FirebaseSyncManager.removeFavoriteRemote(userId, postId)
     }
 
     fun toggleFavorite(userId: String, postId: String): Boolean {
@@ -393,13 +396,14 @@ object AppDataStore {
         val userFavs = favoritesByUser.getOrPut(userId) { mutableSetOf() }
         val added = if (userFavs.contains(postId)) {
             userFavs.remove(postId)
+            FirebaseSyncManager.removeFavoriteRemote(userId, postId)
             false
         } else {
             if (posts.none { it.postId == postId }) return false
             userFavs.add(postId)
+            FirebaseSyncManager.addFavoriteRemote(userId, postId)
             true
         }
-        FirebaseSyncManager.syncFavorites(userId, userFavs)
         return added
     }
 
@@ -423,8 +427,9 @@ object AppDataStore {
         if (alreadySent || post.ownerId == requester.userId || post.postStatus != PostStatus.AVAILABLE) {
             return null
         }
+        // FB-10: ID yêu cầu xác định theo (postId, requesterId) để chống gửi trùng ở cả client lẫn Firestore
         val req = ExchangeRequest(
-            requestId = "req_${UUID.randomUUID().toString().take(6)}",
+            requestId = "req_${post.postId}_${requester.userId}",
             postId = post.postId,
             postTitle = post.title,
             postImageUrl = post.imageUrl,
@@ -443,8 +448,7 @@ object AppDataStore {
         requests.add(0, req)
         val updatedPost = post.copy(requestCount = post.requestCount + 1)
         posts[pIdx] = updatedPost
-        FirebaseSyncManager.syncRequest(req)
-        FirebaseSyncManager.syncPost(updatedPost)
+        FirebaseSyncManager.syncSendRequestTransaction(req)
         return req
     }
 
@@ -458,12 +462,21 @@ object AppDataStore {
         if (!isOwner && !isRequester) return null
 
         val partnerId = if (isOwner) req.requesterId else req.ownerId
+        val shared = contactSharesByRequest[requestId]
         val partnerUser = registeredAccounts.firstOrNull { it.first.userId == partnerId }?.first
+        val sharedPhone = if (isOwner) shared?.get("requesterPhone") else shared?.get("ownerPhone")
+        val sharedZalo = if (isOwner) shared?.get("requesterZalo") else shared?.get("ownerZalo")
+        val sharedName = if (isOwner) shared?.get("requesterName") else shared?.get("ownerName")
         val fallbackPhone = if (isOwner) req.requesterPhone else req.ownerPhone
-        val phone = partnerUser?.phone?.trim()?.ifBlank { null }
+
+        val phone = sharedPhone?.trim()?.ifBlank { null }
+            ?: partnerUser?.phone?.trim()?.ifBlank { null }
             ?: fallbackPhone.trim().ifBlank { null }
-        val zalo = partnerUser?.zaloPhone?.trim()?.ifBlank { null } ?: phone
-        val partnerName = partnerUser?.fullName?.ifBlank { null }
+        val zalo = sharedZalo?.trim()?.ifBlank { null }
+            ?: partnerUser?.zaloPhone?.trim()?.ifBlank { null }
+            ?: phone
+        val partnerName = sharedName?.trim()?.ifBlank { null }
+            ?: partnerUser?.fullName?.ifBlank { null }
             ?: if (isOwner) req.requesterName else req.ownerName
         val roleLabel = if (isOwner) {
             "Người nhận được duyệt • Điểm hẹn: ${req.pickupLocation}"
@@ -561,7 +574,7 @@ object AppDataStore {
 
         val post = posts[postIdx]
         if (post.ownerId != actingUserId) return false
-        if (post.postStatus != PostStatus.AVAILABLE || winner.requestStatus != RequestStatus.PENDING) {
+        if (post.postStatus != PostStatus.AVAILABLE || !post.acceptedRequestId.isNullOrBlank() || winner.requestStatus != RequestStatus.PENDING) {
             return false
         }
 
@@ -570,10 +583,12 @@ object AppDataStore {
         } else {
             PostStatus.EXCHANGED
         }
-        val updatedPost = post.copy(postStatus = nextPostStatus)
+        val updatedPost = post.copy(
+            postStatus = nextPostStatus,
+            acceptedRequestId = requestId
+        )
         posts[postIdx] = updatedPost
 
-        val rejectedIds = mutableListOf<String>()
         for (i in requests.indices) {
             val item = requests[i]
             if (item.postId == postId) {
@@ -584,21 +599,24 @@ object AppDataStore {
                         requestStatus = RequestStatus.REJECTED,
                         rejectReason = "Chủ bài đăng đã chọn trao cho sinh viên khác"
                     )
-                    rejectedIds.add(item.requestId)
                 }
             }
         }
 
         val ownerIdx = registeredAccounts.indexOfFirst { it.first.userId == post.ownerId }
-        if (ownerIdx != -1) {
+        val ownerUser = if (ownerIdx != -1) {
             val (owner, pass) = registeredAccounts[ownerIdx]
-            registeredAccounts[ownerIdx] = owner.copy(greenPoints = owner.greenPoints + 20) to pass
-        }
+            val updatedOwner = owner.copy(greenPoints = owner.greenPoints + 20)
+            registeredAccounts[ownerIdx] = updatedOwner to pass
+            updatedOwner
+        } else null
+        val requesterUser = registeredAccounts.firstOrNull { it.first.userId == winner.requesterId }?.first
 
         FirebaseSyncManager.syncAcceptRequestTransaction(
             post = updatedPost,
-            acceptedRequestId = requestId,
-            rejectedRequestIds = rejectedIds,
+            acceptedRequest = winner,
+            owner = ownerUser,
+            requester = requesterUser,
             rewardPoints = 20
         )
         return true
@@ -708,11 +726,12 @@ object AppDataStore {
     }
 
     internal fun deletePostInternal(postId: String): Boolean {
+        val ownerId = posts.firstOrNull { it.postId == postId }?.ownerId
         val removed = posts.removeAll { it.postId == postId }
         requests.removeAll { it.postId == postId }
         favoritesByUser.values.forEach { it.remove(postId) }
         if (removed) {
-            FirebaseSyncManager.syncDeletePost(postId)
+            FirebaseSyncManager.syncDeletePost(postId, ownerId)
         }
         return removed
     }
@@ -768,7 +787,7 @@ object AppDataStore {
         if (user.role == "ADMIN") return null
         val updated = user.copy(isLocked = !user.isLocked)
         registeredAccounts[idx] = updated to pass
-        FirebaseSyncManager.syncUser(updated)
+        FirebaseSyncManager.syncAdminLockUser(userId, updated.isLocked)
         return updated.isLocked
     }
 
@@ -779,6 +798,31 @@ object AppDataStore {
         posts.clear()
         requests.clear()
         favoritesByUser.clear()
+        contactSharesByRequest.clear()
+    }
+
+    @Synchronized
+    internal fun mergePublicProfilesFromRemote(profiles: List<User>) {
+        profiles.forEach { profile ->
+            val idx = registeredAccounts.indexOfFirst { it.first.userId == profile.userId }
+            if (idx != -1) {
+                val (existing, pass) = registeredAccounts[idx]
+                registeredAccounts[idx] = existing.copy(
+                    fullName = profile.fullName.ifBlank { existing.fullName },
+                    className = profile.className.ifBlank { existing.className },
+                    avatarUrl = profile.avatarUrl.ifBlank { existing.avatarUrl },
+                    greenPoints = profile.greenPoints
+                ) to pass
+            } else {
+                registeredAccounts.add(profile to "")
+            }
+        }
+    }
+
+    @Synchronized
+    internal fun replaceContactSharesFromRemote(remote: Map<String, Map<String, String>>) {
+        contactSharesByRequest.clear()
+        contactSharesByRequest.putAll(remote)
     }
 
 

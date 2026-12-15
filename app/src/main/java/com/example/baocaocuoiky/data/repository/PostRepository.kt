@@ -67,8 +67,13 @@ class PostRepository {
         return true
     }
 
-    fun uploadPostImages(postId: String, rawUris: List<String>, onComplete: (List<String>) -> Unit) {
-        FirebaseStorageService.uploadPostImages(postId, rawUris, onComplete)
+    fun uploadPostImages(
+        ownerUid: String,
+        postId: String,
+        rawUris: List<String>,
+        onComplete: (List<String>, String?) -> Unit
+    ) {
+        FirebaseStorageService.uploadPostImages(ownerUid, postId, rawUris, onComplete)
     }
 
     fun deletePost(postId: String, actingUserId: String): Boolean {

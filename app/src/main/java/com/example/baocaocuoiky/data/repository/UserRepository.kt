@@ -132,8 +132,11 @@ class UserRepository {
                             )
                         }
                     } else {
-                        FirebaseAuthService.signOut()
-                        onComplete(true, null)
+                        // FB-08: Gửi email xác minh tài khoản sinh viên trước khi đăng xuất
+                        FirebaseAuthService.sendEmailVerification { _, _ ->
+                            FirebaseAuthService.signOut()
+                            onComplete(true, null)
+                        }
                     }
                 }
             }

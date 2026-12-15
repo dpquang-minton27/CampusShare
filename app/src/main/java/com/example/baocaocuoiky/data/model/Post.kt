@@ -36,5 +36,7 @@ data class Post(
     val imageUrls: List<String> = emptyList(),
     // Phân biệt bài do OWNER hay ADMIN ẩn và lưu trạng thái trước khi ẩn để khôi phục đúng quy trình duyệt.
     val hiddenBy: String? = null,
-    val hiddenFromStatus: String? = null
+    val hiddenFromStatus: String? = null,
+    // FB-06: Lưu ID yêu cầu duy nhất đã được chấp nhận để bảo vệ bất biến nghiệp vụ trên Firestore.
+    val acceptedRequestId: String? = null
 )

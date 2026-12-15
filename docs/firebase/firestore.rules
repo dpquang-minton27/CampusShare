@@ -6,13 +6,17 @@ service cloud.firestore {
       return request.auth != null;
     }
 
+    function currentUserPath() {
+      return /databases/$(database)/documents/users/$(request.auth.uid);
+    }
+
     function currentUserDoc() {
-      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+      return get(currentUserPath()).data;
     }
 
     function isActiveUser() {
       return isSignedIn()
-        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && exists(currentUserPath())
         && currentUserDoc().isLocked != true;
     }
 
@@ -20,39 +24,125 @@ service cloud.firestore {
       return isActiveUser() && currentUserDoc().role == 'ADMIN';
     }
 
+    // --- Categories: công khai đọc, chỉ Admin sửa ---
     match /categories/{categoryId} {
       allow read: if true;
       allow write: if isAdmin();
     }
 
+    // --- FB-01 & FB-02: Hồ sơ riêng tư users/{userId} ---
+    // Chỉ chủ tài khoản hoặc Admin được đọc; chỉ Admin được list toàn bộ.
+    // Người dùng thường chỉ được sửa các trường hồ sơ cho phép, KHÔNG được tự sửa greenPoints/role/isLocked.
     match /users/{userId} {
-      allow read: if isSignedIn();
+      allow get: if isSignedIn() && (request.auth.uid == userId || isAdmin());
+      allow list: if isAdmin();
+
       allow create: if isSignedIn()
         && request.auth.uid == userId
+        && request.resource.data.userId == userId
         && request.resource.data.role == 'STUDENT'
         && request.resource.data.isLocked == false
+        && request.resource.data.greenPoints == 50
         && !('password' in request.resource.data);
+
       allow update: if isAdmin() || (
         isActiveUser()
         && request.auth.uid == userId
-        && request.resource.data.role == resource.data.role
-        && request.resource.data.isLocked == resource.data.isLocked
+        && !('password' in request.resource.data)
+        && (
+          // 1) Cập nhật hồ sơ thông thường: không chạm greenPoints, role, isLocked, email, studentId
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'fullName', 'className', 'phone', 'zaloPhone', 'avatarUrl', 'updatedAt'
+          ])
+          ||
+          // 2) Cộng điểm Sống Xanh (+10 khi tạo bài hoặc +20 khi chốt giao dịch) trong cùng Transaction
+          (
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['greenPoints', 'updatedAt'])
+            && request.resource.data.greenPoints is int
+            && (
+              request.resource.data.greenPoints == resource.data.greenPoints + 10
+              || request.resource.data.greenPoints == resource.data.greenPoints + 20
+            )
+          )
+        )
+      );
+
+      allow delete: if false;
+    }
+
+    // --- FB-01: Hồ sơ công khai (không chứa email/SĐT/Zalo) ---
+    match /publicProfiles/{userId} {
+      allow read: if isSignedIn();
+      allow create, update: if isAdmin() || (
+        isSignedIn()
+        && request.auth.uid == userId
+        && !('email' in request.resource.data)
+        && !('phone' in request.resource.data)
+        && !('zaloPhone' in request.resource.data)
         && !('password' in request.resource.data)
       );
       allow delete: if false;
     }
 
+    // --- FB-04 & FB-14: Bài đăng posts/{postId} ---
+    // Chỉ công khai bài AVAILABLE / TAKEN / EXCHANGED; bài PENDING / HIDDEN chỉ chủ bài hoặc Admin thấy.
     match /posts/{postId} {
-      allow read: if true;
+      allow read: if resource.data.postStatus in ['AVAILABLE', 'TAKEN', 'EXCHANGED']
+        || (isSignedIn() && (resource.data.ownerId == request.auth.uid || isAdmin()));
+
       allow create: if isActiveUser()
-        && request.resource.data.ownerId == request.auth.uid;
+        && request.resource.data.ownerId == request.auth.uid
+        && request.resource.data.postStatus in ['AVAILABLE', 'PENDING']
+        && request.resource.data.requestCount == 0
+        && !('ownerPhone' in request.resource.data);
+
       allow update: if isAdmin() || (
         isActiveUser()
         && resource.data.ownerId == request.auth.uid
         && resource.data.postStatus != 'TAKEN'
         && resource.data.postStatus != 'EXCHANGED'
         && request.resource.data.ownerId == resource.data.ownerId
+        && request.resource.data.createdAt == resource.data.createdAt
+        && !('ownerPhone' in request.resource.data)
+        && (
+          // Sửa nội dung bài đăng (không đổi trạng thái, không đổi requestCount, không đổi acceptedRequestId)
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'title', 'description', 'categoryId', 'categoryName',
+            'conditionPercent', 'pickupLocation', 'imageUrl', 'imageUrls',
+            'postType', 'exchangeNote', 'updatedAt'
+          ])
+          ||
+          // Chủ bài tự ẩn bài AVAILABLE/PENDING
+          (
+            request.resource.data.postStatus == 'HIDDEN'
+            && request.resource.data.hiddenBy == 'OWNER'
+            && request.resource.data.hiddenFromStatus == resource.data.postStatus
+          )
+          ||
+          // Chủ bài mở lại bài do chính mình ẩn (không mở bài bị ADMIN ẩn, không vượt duyệt PENDING)
+          (
+            resource.data.postStatus == 'HIDDEN'
+            && resource.data.hiddenBy == 'OWNER'
+            && request.resource.data.postStatus == resource.data.hiddenFromStatus
+            && request.resource.data.hiddenBy == null
+            && request.resource.data.hiddenFromStatus == null
+          )
+          ||
+          // Chốt giao dịch trong Transaction: AVAILABLE -> TAKEN/EXCHANGED + gắn acceptedRequestId
+          (
+            resource.data.postStatus == 'AVAILABLE'
+            && request.resource.data.postStatus in ['TAKEN', 'EXCHANGED']
+            && request.resource.data.acceptedRequestId is string
+            && request.resource.data.acceptedRequestId.size() > 0
+          )
+        )
+      ) || (
+        // Cho phép tăng/giảm requestCount từ người gửi yêu cầu trong Transaction
+        isActiveUser()
+        && resource.data.postStatus == 'AVAILABLE'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['requestCount', 'updatedAt'])
       );
+
       allow delete: if isAdmin() || (
         isActiveUser()
         && resource.data.ownerId == request.auth.uid
@@ -61,33 +151,78 @@ service cloud.firestore {
       );
     }
 
+    // --- FB-03: Yêu cầu nhận/trao đổi requests/{requestId} ---
+    // Chỉ chuyển trạng thái hợp lệ và chỉ sửa các trường cho phép.
     match /requests/{requestId} {
       allow read: if isSignedIn() && (
         isAdmin()
         || resource.data.ownerId == request.auth.uid
         || resource.data.requesterId == request.auth.uid
       );
+
       allow create: if isActiveUser()
         && request.resource.data.requesterId == request.auth.uid
         && request.resource.data.ownerId != request.auth.uid
+        && request.resource.data.requestStatus == 'PENDING'
+        && request.resource.data.message is string
         && request.resource.data.message.size() >= 1
-        && request.resource.data.message.size() <= 200;
-      allow update: if isActiveUser() && (
-        resource.data.ownerId == request.auth.uid
+        && request.resource.data.message.size() <= 200
+        && !('ownerPhone' in request.resource.data)
+        && !('requesterPhone' in request.resource.data)
+        && get(/databases/$(database)/documents/posts/$(request.resource.data.postId)).data.postStatus == 'AVAILABLE';
+
+      allow update: if isAdmin() || (
+        isActiveUser()
+        && resource.data.requestStatus == 'PENDING'
+        && (
+          // Người gửi chỉ được hủy yêu cầu đang PENDING
+          (
+            resource.data.requesterId == request.auth.uid
+            && request.resource.data.requestStatus == 'CANCELLED'
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['requestStatus', 'updatedAt'])
+          )
+          ||
+          // Chủ bài chỉ được ACCEPTED hoặc REJECTED yêu cầu đang PENDING
+          (
+            resource.data.ownerId == request.auth.uid
+            && request.resource.data.requestStatus in ['ACCEPTED', 'REJECTED']
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'requestStatus', 'rejectReason', 'updatedAt'
+            ])
+          )
+        )
+      );
+
+      allow delete: if isAdmin() || (
+        isActiveUser() && resource.data.ownerId == request.auth.uid
+      );
+    }
+
+    // --- FB-09: Chia sẻ thông tin liên hệ có kiểm soát (chỉ 2 bên khi ACCEPTED) ---
+    match /contactShares/{requestId} {
+      allow read: if isSignedIn() && (
+        isAdmin()
+        || resource.data.ownerId == request.auth.uid
         || resource.data.requesterId == request.auth.uid
       );
+      allow create, update: if isActiveUser()
+        && request.resource.data.ownerId == request.auth.uid;
       allow delete: if isAdmin();
     }
 
+    // --- Yêu thích theo từng UID ---
     match /favorites/{userId} {
       allow read, write: if isActiveUser() && request.auth.uid == userId;
     }
 
+    // --- Nhật ký Điểm Sống Xanh (chống cộng điểm trùng) ---
     match /green_point_transactions/{txId} {
       allow read: if isSignedIn() && (
         isAdmin() || resource.data.userId == request.auth.uid
       );
-      allow create: if isActiveUser() && request.resource.data.userId == request.auth.uid;
+      allow create: if isActiveUser()
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.points in [10, 20];
       allow update, delete: if false;
     }
   }

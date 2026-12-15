@@ -562,4 +562,47 @@ class CampusShareMvvmUnitTest {
             AppDataStore.updateUser(userRepository.getUserById("u1")!!.copy(greenPoints = initialPoints))
         }
     }
+
+    // --- 15. Firebase hardening: acceptedRequestId invariant & deterministic requestId & remote URL guard ---
+
+    @Test
+    fun acceptRequest_setsAcceptedRequestIdAndUsesDeterministicRequestId() {
+        val postId = "p_unit_fb_accept_1"
+        val owner = userRepository.getUserById("u1")!!
+        val initialPoints = owner.greenPoints
+        postRepository.createPost(
+            Post(
+                postId = postId,
+                ownerId = "u1",
+                ownerName = owner.fullName,
+                categoryId = "books",
+                title = "Sách test acceptedRequestId",
+                description = "Kiểm tra bất biến acceptedRequestId",
+                postType = PostType.GIVE_AWAY,
+                postStatus = PostStatus.AVAILABLE
+            )
+        )
+        try {
+            val req = requestRepository.sendRequest(postId, actingUserId = "u2", message = "Em xin nhận ạ")
+            assertNotNull(req)
+            assertEquals("req_${postId}_u2", req!!.requestId)
+            // Duplicate request by same user must fail
+            assertNull(requestRepository.sendRequest(postId, actingUserId = "u2", message = "Gửi lại lần 2"))
+
+            assertTrue(requestRepository.acceptRequest(postId, req.requestId, actingUserId = "u1"))
+            val updatedPost = postRepository.getPostById(postId)!!
+            assertEquals(PostStatus.TAKEN, updatedPost.postStatus)
+            assertEquals(req.requestId, updatedPost.acceptedRequestId)
+            // Second accept attempt must fail
+            assertFalse(requestRepository.acceptRequest(postId, req.requestId, actingUserId = "u1"))
+
+            // Storage remote URL check blocks content:// and file:// URIs
+            assertTrue(com.example.baocaocuoiky.data.remote.FirebaseStorageService.isRemoteUrl("https://firebasestorage.googleapis.com/v0/b/test/o/a.jpg"))
+            assertFalse(com.example.baocaocuoiky.data.remote.FirebaseStorageService.isRemoteUrl("content://media/picker/0/1"))
+            assertFalse(com.example.baocaocuoiky.data.remote.FirebaseStorageService.isRemoteUrl("file:///data/user/0/cache/a.jpg"))
+        } finally {
+            postRepository.adminDeletePost(postId, actingAdminId = "admin1")
+            AppDataStore.updateUser(userRepository.getUserById("u1")!!.copy(greenPoints = initialPoints))
+        }
+    }
 }

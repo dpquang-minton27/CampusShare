@@ -20,6 +20,7 @@ import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.SetOptions
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.Source
 /**
  * Phương án B: Đồng bộ dữ liệu nhiều thiết bị qua Cloud Firestore (kèm Offline Persistence).
@@ -35,9 +36,11 @@ object FirebaseSyncManager {
     private const val TAG = "FirebaseSyncManager"
 
     const val COL_USERS = "users"
+    const val COL_PUBLIC_PROFILES = "publicProfiles"
     const val COL_CATEGORIES = "categories"
     const val COL_POSTS = "posts"
     const val COL_REQUESTS = "requests"
+    const val COL_CONTACT_SHARES = "contactShares"
     const val COL_FAVORITES = "favorites"
     const val COL_GREEN_POINTS = "green_point_transactions"
 
@@ -50,8 +53,12 @@ object FirebaseSyncManager {
     private var authStateListener: FirebaseAuth.AuthStateListener? = null
     private var activeUid: String? = null
     private var activeListenersForAdmin: Boolean? = null
+    private var publicPostsCache: List<Post> = emptyList()
+    private var ownedPostsCache: List<Post> = emptyList()
     private var ownedRequestsCache: List<ExchangeRequest> = emptyList()
     private var sentRequestsCache: List<ExchangeRequest> = emptyList()
+    private var ownedContactsCache: Map<String, Map<String, String>> = emptyMap()
+    private var receivedContactsCache: Map<String, Map<String, String>> = emptyMap()
 
     private val _syncVersion = MutableLiveData(0L)
     val syncVersion: LiveData<Long> = _syncVersion
@@ -141,8 +148,12 @@ object FirebaseSyncManager {
         }
 
         listeners.clear()
+        publicPostsCache = emptyList()
+        ownedPostsCache = emptyList()
         ownedRequestsCache = emptyList()
         sentRequestsCache = emptyList()
+        ownedContactsCache = emptyMap()
+        receivedContactsCache = emptyMap()
         activeListenersForAdmin = null
     }
     private fun bumpSyncVersion() {
@@ -245,6 +256,8 @@ object FirebaseSyncManager {
 
         val userRef = db.collection(COL_USERS)
             .document(uid)
+        val publicProfileRef = db.collection(COL_PUBLIC_PROFILES)
+            .document(uid)
 
         db.runTransaction { transaction ->
 
@@ -257,6 +270,10 @@ object FirebaseSyncManager {
             transaction.set(
                 userRef,
                 userToMap(user)
+            )
+            transaction.set(
+                publicProfileRef,
+                publicProfileToMap(user)
             )
 
             Unit
@@ -310,57 +327,101 @@ object FirebaseSyncManager {
                 if (remoteCategories.isNotEmpty()) {
                     AppDataStore.replaceCategoriesFromRemote(remoteCategories)
                     bumpSyncVersion()
+                } else if (isAdmin) {
+                    seedDefaultCategoriesIfEmpty(db)
                 }
             }
 
-        listeners += db.collection(COL_USERS)
-            .addSnapshotListener { snap, err ->
-                if (err != null || snap == null || snap.isEmpty) return@addSnapshotListener
-                val remoteUsers = snap.documents.mapNotNull {
-                    documentToUser(it)
+        // FB-01: Chỉ Admin đọc toàn bộ `users`; sinh viên đọc `users/{uid}` của chính mình + `publicProfiles`
+        if (isAdmin) {
+            listeners += db.collection(COL_USERS)
+                .addSnapshotListener { snap, err ->
+                    if (err != null || snap == null || snap.isEmpty) return@addSnapshotListener
+                    val remoteUsers = snap.documents.mapNotNull { documentToUser(it) }
+                    AppDataStore.mergeUsersFromRemote(remoteUsers)
+                    bumpSyncVersion()
                 }
-                AppDataStore.mergeUsersFromRemote(remoteUsers)
-                bumpSyncVersion()
+        } else {
+            listeners += db.collection(COL_USERS)
+                .document(uid)
+                .addSnapshotListener { doc, err ->
+                    if (err != null || doc == null || !doc.exists()) return@addSnapshotListener
+                    val selfUser = documentToUser(doc) ?: return@addSnapshotListener
+                    AppDataStore.cacheRemoteUser(selfUser)
+                    bumpSyncVersion()
+                }
+            listeners += db.collection(COL_PUBLIC_PROFILES)
+                .addSnapshotListener { snap, err ->
+                    if (err != null || snap == null) return@addSnapshotListener
+                    val profiles = snap.documents.mapNotNull { doc ->
+                        val pid = doc.getString("userId") ?: doc.id
+                        if (pid == uid) return@mapNotNull null
+                        User(
+                            userId = pid,
+                            fullName = doc.getString("fullName").orEmpty(),
+                            className = doc.getString("className").orEmpty(),
+                            avatarUrl = doc.getString("avatarUrl").orEmpty(),
+                            greenPoints = (doc.getLong("greenPoints") ?: 50L).toInt(),
+                            role = "STUDENT"
+                        )
+                    }
+                    if (profiles.isNotEmpty()) {
+                        AppDataStore.mergePublicProfilesFromRemote(profiles)
+                        bumpSyncVersion()
+                    }
+                }
+        }
 
-            }
+        // FB-14: Chỉ Admin đọc toàn bộ `posts`; sinh viên tách query bài công khai + bài của chính mình
+        if (isAdmin) {
+            listeners += db.collection(COL_POSTS)
+                .orderBy("createdAt", Query.Direction.DESCENDING)
+                .addSnapshotListener { snap, err ->
+                    if (err != null || snap == null) return@addSnapshotListener
+                    val remotePosts = snap.documents.mapNotNull { documentToPost(it) }
+                    AppDataStore.replacePostsFromRemote(remotePosts)
+                    bumpSyncVersion()
+                }
+        } else {
+            listeners += db.collection(COL_POSTS)
+                .whereIn("postStatus", listOf(PostStatus.AVAILABLE, PostStatus.TAKEN, PostStatus.EXCHANGED))
+                .addSnapshotListener { snap, err ->
+                    if (err != null) {
+                        Log.w(TAG, "Public posts listener lỗi", err)
+                        return@addSnapshotListener
+                    }
+                    if (snap == null) return@addSnapshotListener
+                    publicPostsCache = snap.documents.mapNotNull { documentToPost(it) }
+                    publishMergedPosts()
+                }
 
-        listeners += db.collection(COL_POSTS)
-            .orderBy("createdAt", Query.Direction.DESCENDING)
+            listeners += db.collection(COL_POSTS)
+                .whereEqualTo("ownerId", uid)
+                .addSnapshotListener { snap, err ->
+                    if (err != null) {
+                        Log.w(TAG, "Owned posts listener lỗi", err)
+                        return@addSnapshotListener
+                    }
+                    if (snap == null) return@addSnapshotListener
+                    ownedPostsCache = snap.documents.mapNotNull { documentToPost(it) }
+                    publishMergedPosts()
+                }
+        }
+
+        // FB-09: Lắng nghe contactShares chỉ cho các giao dịch ACCEPTED liên quan đến UID hiện tại
+        listeners += db.collection(COL_CONTACT_SHARES)
+            .whereEqualTo("ownerId", uid)
             .addSnapshotListener { snap, err ->
                 if (err != null || snap == null) return@addSnapshotListener
-                val remotePosts = snap.documents.mapNotNull { doc ->
-                    val postId = doc.getString("postId") ?: doc.id
-                    val title = doc.getString("title") ?: return@mapNotNull null
-                    val rawImages = (doc.get("imageUrls") as? List<*>)
-                        ?.mapNotNull { it as? String }
-                        ?.filter { it.isNotBlank() }
-                        .orEmpty()
-                    val cover = doc.getString("imageUrl").orEmpty().ifBlank { rawImages.firstOrNull().orEmpty() }
-                    Post(
-                        postId = postId,
-                        ownerId = doc.getString("ownerId").orEmpty(),
-                        ownerName = doc.getString("ownerName").orEmpty(),
-                        ownerClass = doc.getString("ownerClass").orEmpty(),
-                        ownerPhone = doc.getString("ownerPhone").orEmpty(),
-                        categoryId = doc.getString("categoryId") ?: "books",
-                        categoryName = doc.getString("categoryName").orEmpty(),
-                        title = title,
-                        description = doc.getString("description").orEmpty(),
-                        conditionPercent = (doc.getLong("conditionPercent") ?: 90L).toInt(),
-                        pickupLocation = doc.getString("pickupLocation").orEmpty(),
-                        imageUrl = cover,
-                        postType = doc.getString("postType").orEmpty(),
-                        postStatus = doc.getString("postStatus") ?: PostStatus.AVAILABLE,
-                        exchangeNote = doc.getString("exchangeNote").orEmpty(),
-                        requestCount = (doc.getLong("requestCount") ?: 0L).toInt(),
-                        createdAt = doc.getLong("createdAt") ?: System.currentTimeMillis(),
-                        imageUrls = if (rawImages.isNotEmpty()) rawImages else listOfNotNull(cover.ifBlank { null }),
-                        hiddenBy = doc.getString("hiddenBy"),
-                        hiddenFromStatus = doc.getString("hiddenFromStatus")
-                    )
-                }
-                AppDataStore.replacePostsFromRemote(remotePosts)
-                bumpSyncVersion()
+                ownedContactsCache = snap.documents.associate { it.id to extractContactShare(it) }
+                publishMergedContacts()
+            }
+        listeners += db.collection(COL_CONTACT_SHARES)
+            .whereEqualTo("requesterId", uid)
+            .addSnapshotListener { snap, err ->
+                if (err != null || snap == null) return@addSnapshotListener
+                receivedContactsCache = snap.documents.associate { it.id to extractContactShare(it) }
+                publishMergedContacts()
             }
 
         if (isAdmin) {
@@ -436,6 +497,85 @@ object FirebaseSyncManager {
 
     }
 
+    private fun documentToPost(doc: DocumentSnapshot): Post? {
+        val postId = doc.getString("postId") ?: doc.id
+        val title = doc.getString("title") ?: return null
+        val rawImages = (doc.get("imageUrls") as? List<*>)
+            ?.mapNotNull { it as? String }
+            ?.filter { it.isNotBlank() }
+            .orEmpty()
+        val cover = doc.getString("imageUrl").orEmpty().ifBlank { rawImages.firstOrNull().orEmpty() }
+        return Post(
+            postId = postId,
+            ownerId = doc.getString("ownerId").orEmpty(),
+            ownerName = doc.getString("ownerName").orEmpty(),
+            ownerClass = doc.getString("ownerClass").orEmpty(),
+            ownerPhone = "", // FB-09: Không đọc SĐT công khai từ bài đăng
+            categoryId = doc.getString("categoryId") ?: "books",
+            categoryName = doc.getString("categoryName").orEmpty(),
+            title = title,
+            description = doc.getString("description").orEmpty(),
+            conditionPercent = (doc.getLong("conditionPercent") ?: 90L).toInt(),
+            pickupLocation = doc.getString("pickupLocation").orEmpty(),
+            imageUrl = cover,
+            postType = doc.getString("postType").orEmpty(),
+            postStatus = doc.getString("postStatus") ?: PostStatus.AVAILABLE,
+            exchangeNote = doc.getString("exchangeNote").orEmpty(),
+            requestCount = (doc.getLong("requestCount") ?: 0L).toInt(),
+            createdAt = doc.getLong("createdAt") ?: System.currentTimeMillis(),
+            imageUrls = if (rawImages.isNotEmpty()) rawImages else listOfNotNull(cover.ifBlank { null }),
+            hiddenBy = doc.getString("hiddenBy"),
+            hiddenFromStatus = doc.getString("hiddenFromStatus"),
+            acceptedRequestId = doc.getString("acceptedRequestId")
+        )
+    }
+
+    private fun extractContactShare(doc: DocumentSnapshot): Map<String, String> = mapOf(
+        "ownerId" to doc.getString("ownerId").orEmpty(),
+        "requesterId" to doc.getString("requesterId").orEmpty(),
+        "ownerName" to doc.getString("ownerName").orEmpty(),
+        "ownerPhone" to doc.getString("ownerPhone").orEmpty(),
+        "ownerZalo" to doc.getString("ownerZalo").orEmpty(),
+        "requesterName" to doc.getString("requesterName").orEmpty(),
+        "requesterPhone" to doc.getString("requesterPhone").orEmpty(),
+        "requesterZalo" to doc.getString("requesterZalo").orEmpty(),
+        "pickupLocation" to doc.getString("pickupLocation").orEmpty()
+    )
+
+    private fun publishMergedPosts() {
+        val merged = (publicPostsCache + ownedPostsCache)
+            .associateBy { it.postId }
+            .values
+            .sortedByDescending { it.createdAt }
+        AppDataStore.replacePostsFromRemote(merged)
+        bumpSyncVersion()
+    }
+
+    private fun publishMergedContacts() {
+        val merged = ownedContactsCache + receivedContactsCache
+        AppDataStore.replaceContactSharesFromRemote(merged)
+        bumpSyncVersion()
+    }
+
+    private fun seedDefaultCategoriesIfEmpty(db: FirebaseFirestore) {
+        val batch = db.batch()
+        AppDataStore.categories.forEach { cat ->
+            batch.set(
+                db.collection(COL_CATEGORIES).document(cat.id),
+                mapOf(
+                    "categoryId" to cat.id,
+                    "name" to cat.name,
+                    "description" to cat.description,
+                    "isActive" to true
+                ),
+                SetOptions.merge()
+            )
+        }
+        batch.commit()
+            .addOnSuccessListener { Log.i(TAG, "Đã seed 4 danh mục mặc định lên Firestore.") }
+            .addOnFailureListener { e -> Log.w(TAG, "Seed danh mục thất bại: ${e.message}") }
+    }
+
     private fun documentToRequest(doc: DocumentSnapshot): ExchangeRequest? {
         val reqId = doc.getString("requestId") ?: doc.id
         val postId = doc.getString("postId") ?: return null
@@ -469,11 +609,39 @@ object FirebaseSyncManager {
         bumpSyncVersion()
     }
 
+    /**
+     * FB-02: Sinh viên chỉ cập nhật các trường hồ sơ cho phép (khớp firestore.rules affectedKeys),
+     * đồng thời đồng bộ publicProfiles/{uid} không chứa email/SĐT.
+     */
     fun syncUser(user: User) {
         val db = firestore ?: return
+        val allowedProfileUpdate = mapOf(
+            "fullName" to user.fullName,
+            "className" to user.className,
+            "phone" to user.phone,
+            "zaloPhone" to user.zaloPhone,
+            "avatarUrl" to user.avatarUrl,
+            "updatedAt" to System.currentTimeMillis()
+        )
         db.collection(COL_USERS).document(user.userId)
-            .set(userToMap(user), SetOptions.merge())
+            .update(allowedProfileUpdate)
             .addOnFailureListener { e -> Log.w(TAG, "syncUser lỗi: ${e.message}") }
+        db.collection(COL_PUBLIC_PROFILES).document(user.userId)
+            .set(publicProfileToMap(user), SetOptions.merge())
+            .addOnFailureListener { e -> Log.w(TAG, "syncPublicProfile lỗi: ${e.message}") }
+    }
+
+    /** Admin khóa/mở khóa tài khoản sinh viên trên Firestore. */
+    fun syncAdminLockUser(userId: String, isLocked: Boolean) {
+        val db = firestore ?: return
+        db.collection(COL_USERS).document(userId)
+            .update(
+                mapOf(
+                    "isLocked" to isLocked,
+                    "updatedAt" to System.currentTimeMillis()
+                )
+            )
+            .addOnFailureListener { e -> Log.w(TAG, "syncAdminLockUser lỗi: ${e.message}") }
     }
 
     fun syncPost(post: Post) {
@@ -483,18 +651,107 @@ object FirebaseSyncManager {
             .addOnFailureListener { e -> Log.w(TAG, "syncPost lỗi: ${e.message}") }
     }
 
-    fun syncDeletePost(postId: String) {
+    /**
+     * FB-12: Xóa bài đăng đồng thời dọn các yêu cầu liên quan và gỡ khỏi danh sách yêu thích của chủ bài.
+     */
+    fun syncDeletePost(postId: String, ownerId: String? = null) {
         val db = firestore ?: return
         db.collection(COL_POSTS).document(postId)
             .delete()
             .addOnFailureListener { e -> Log.w(TAG, "syncDeletePost lỗi: ${e.message}") }
+
+        db.collection(COL_REQUESTS)
+            .whereEqualTo("postId", postId)
+            .get()
+            .addOnSuccessListener { snap ->
+                if (snap.isEmpty) return@addOnSuccessListener
+                val batch = db.batch()
+                snap.documents.forEach { batch.delete(it.reference) }
+                batch.commit()
+                    .addOnFailureListener { e -> Log.w(TAG, "Dọn requests khi xóa bài lỗi: ${e.message}") }
+            }
+
+        val uid = ownerId ?: FirebaseAuthService.getCurrentUid()
+        if (!uid.isNullOrBlank()) {
+            removeFavoriteRemote(uid, postId)
+        }
+    }
+
+    /**
+     * FB-10: Transaction gửi yêu cầu với ID xác định (`req_{postId}_{requesterUid}`),
+     * kiểm tra bài còn AVAILABLE trên server và tăng `requestCount` nguyên tử.
+     */
+    fun syncSendRequestTransaction(request: ExchangeRequest) {
+        val db = firestore ?: return
+        val postRef = db.collection(COL_POSTS).document(request.postId)
+        val reqRef = db.collection(COL_REQUESTS).document(request.requestId)
+
+        db.runTransaction { transaction ->
+            val postSnap = transaction.get(postRef)
+            val existingReq = transaction.get(reqRef)
+
+            check(postSnap.exists()) { "Bài đăng không tồn tại trên máy chủ" }
+            check(postSnap.getString("postStatus") == PostStatus.AVAILABLE) {
+                "Bài đăng không còn khả dụng"
+            }
+            check(postSnap.getString("ownerId") != request.requesterId) {
+                "Không thể tự gửi yêu cầu cho bài của chính mình"
+            }
+            check(!existingReq.exists()) { "Yêu cầu đã tồn tại" }
+
+            transaction.set(reqRef, requestToMap(request))
+            transaction.update(
+                postRef,
+                mapOf(
+                    "requestCount" to FieldValue.increment(1),
+                    "updatedAt" to System.currentTimeMillis()
+                )
+            )
+            Unit
+        }.addOnFailureListener { e -> Log.w(TAG, "syncSendRequestTransaction lỗi: ${e.message}") }
     }
 
     fun syncRequest(request: ExchangeRequest) {
         val db = firestore ?: return
+        val updates = mutableMapOf<String, Any>(
+            "requestStatus" to request.requestStatus,
+            "updatedAt" to System.currentTimeMillis()
+        )
+        if (request.requestStatus == RequestStatus.REJECTED) {
+            updates["rejectReason"] = request.rejectReason
+        }
         db.collection(COL_REQUESTS).document(request.requestId)
-            .set(requestToMap(request), SetOptions.merge())
+            .update(updates)
             .addOnFailureListener { e -> Log.w(TAG, "syncRequest lỗi: ${e.message}") }
+    }
+
+    /** FB-11: Dùng arrayUnion/arrayRemove để tránh mất dữ liệu khi 2 thiết bị cùng sửa Favorites. */
+    fun addFavoriteRemote(userId: String, postId: String) {
+        val db = firestore ?: return
+        db.collection(COL_FAVORITES).document(userId)
+            .set(
+                mapOf(
+                    "userId" to userId,
+                    "postIds" to FieldValue.arrayUnion(postId),
+                    "updatedAt" to System.currentTimeMillis()
+                ),
+                SetOptions.merge()
+            )
+            .addOnFailureListener { e -> Log.w(TAG, "addFavoriteRemote lỗi: ${e.message}") }
+    }
+
+    fun removeFavoriteRemote(userId: String, postId: String) {
+        val db = firestore ?: return
+        db.collection(COL_FAVORITES).document(userId)
+            .set(
+                mapOf(
+                    "userId" to userId,
+                    "postIds" to FieldValue.arrayRemove(postId),
+                    "updatedAt" to System.currentTimeMillis()
+                ),
+                SetOptions.merge()
+            )
+            .addOnFailureListener { e -> Log.w(TAG, "removeFavoriteRemote lỗi: ${e.message}") }
     }
 
     fun syncFavorites(userId: String, postIds: Set<String>) {
@@ -513,7 +770,7 @@ object FirebaseSyncManager {
 
     /**
      * Transaction tạo bài đăng + cộng điểm Sống Xanh (+10) trên Cloud Firestore.
-     * Dùng event_key = "CREATE_POST:{postId}" để chống cộng điểm trùng.
+     * Dùng event_key = "CREATE_POST_{postId}" để chống cộng điểm trùng.
      */
     fun syncCreatePostTransaction(post: Post, actingUserId: String, rewardPoints: Int) {
         val db = firestore ?: return
@@ -524,10 +781,17 @@ object FirebaseSyncManager {
         db.runTransaction { transaction ->
             val existingTx = transaction.get(txRef)
             val userSnap = transaction.get(userRef)
+            val now = System.currentTimeMillis()
             transaction.set(postRef, postToMap(post))
             if (!existingTx.exists() && userSnap.exists()) {
                 val currentPoints = (userSnap.getLong("greenPoints") ?: 50L).toInt()
-                transaction.update(userRef, "greenPoints", currentPoints + rewardPoints)
+                transaction.update(
+                    userRef,
+                    mapOf(
+                        "greenPoints" to (currentPoints + rewardPoints),
+                        "updatedAt" to now
+                    )
+                )
                 transaction.set(
                     txRef,
                     mapOf(
@@ -536,54 +800,104 @@ object FirebaseSyncManager {
                         "postId" to post.postId,
                         "points" to rewardPoints,
                         "reason" to "CREATE_POST",
-                        "createdAt" to System.currentTimeMillis()
+                        "createdAt" to now
                     )
                 )
             }
+            Unit
         }.addOnFailureListener { e -> Log.w(TAG, "syncCreatePostTransaction lỗi: ${e.message}") }
     }
 
     /**
-     * Transaction chấp nhận 1 người nhận duy nhất trên Cloud Firestore:
-     * cập nhật trạng thái bài đăng + ACCEPTED người thắng + cộng +20 điểm Sống Xanh
-     * + từ chối các yêu cầu đang chờ khác của cùng bài đăng.
+     * FB-06 & FB-09: Transaction chấp nhận 1 người nhận duy nhất trên Cloud Firestore:
+     * 1) Đọc và kiểm tra trạng thái thực trên máy chủ (post AVAILABLE, chưa có acceptedRequestId,
+     *    request PENDING và thuộc đúng bài đăng, chủ bài khớp UID đang đăng nhập).
+     * 2) Ghi nguyên tử: cập nhật Post (TAKEN/EXCHANGED + acceptedRequestId), Request thắng (ACCEPTED),
+     *    tạo `contactShares/{requestId}` cho riêng 2 bên, và cộng +20 điểm Sống Xanh chống trùng.
+     * 3) Sau khi commit, hòa giải an toàn mọi yêu cầu PENDING khác trên máy chủ.
      */
     fun syncAcceptRequestTransaction(
         post: Post,
-        acceptedRequestId: String,
-        rejectedRequestIds: List<String>,
+        acceptedRequest: ExchangeRequest,
+        owner: User?,
+        requester: User?,
         rewardPoints: Int = 20
     ) {
         val db = firestore ?: return
+        val actingUid = FirebaseAuthService.getCurrentUid() ?: post.ownerId
         val postRef = db.collection(COL_POSTS).document(post.postId)
-        val winnerRef = db.collection(COL_REQUESTS).document(acceptedRequestId)
+        val winnerRef = db.collection(COL_REQUESTS).document(acceptedRequest.requestId)
         val ownerRef = db.collection(COL_USERS).document(post.ownerId)
+        val contactRef = db.collection(COL_CONTACT_SHARES).document(acceptedRequest.requestId)
         val txRef = db.collection(COL_GREEN_POINTS).document("ACCEPT_REQUEST_${post.postId}")
 
         db.runTransaction { transaction ->
             val postSnap = transaction.get(postRef)
+            val winnerSnap = transaction.get(winnerRef)
             val txSnap = transaction.get(txRef)
             val ownerSnap = transaction.get(ownerRef)
 
-            if (postSnap.exists()) {
-                transaction.update(postRef, "postStatus", post.postStatus)
-            } else {
-                transaction.set(postRef, postToMap(post))
+            // Xác minh toàn bộ bất biến nghiệp vụ từ trạng thái máy chủ
+            check(postSnap.exists()) { "Bài đăng không tồn tại" }
+            check(postSnap.getString("ownerId") == actingUid) { "Không phải chủ bài đăng" }
+            check(postSnap.getString("postStatus") == PostStatus.AVAILABLE) {
+                "Bài đăng đã hoàn tất hoặc bị ẩn"
             }
-            transaction.update(winnerRef, "requestStatus", RequestStatus.ACCEPTED)
-            rejectedRequestIds.forEach { otherId ->
-                val otherRef = db.collection(COL_REQUESTS).document(otherId)
-                transaction.update(
-                    otherRef,
-                    mapOf(
-                        "requestStatus" to RequestStatus.REJECTED,
-                        "rejectReason" to "Chủ bài đăng đã chọn trao cho sinh viên khác"
-                    )
+            check(postSnap.getString("acceptedRequestId").isNullOrBlank()) {
+                "Bài đăng đã có người nhận được duyệt"
+            }
+            check(winnerSnap.exists()) { "Yêu cầu không tồn tại" }
+            check(winnerSnap.getString("postId") == post.postId) { "Yêu cầu không thuộc bài đăng này" }
+            check(winnerSnap.getString("requestStatus") == RequestStatus.PENDING) {
+                "Yêu cầu không còn ở trạng thái chờ duyệt"
+            }
+            check(winnerSnap.getString("requesterId") != actingUid) {
+                "Không thể tự duyệt yêu cầu của chính mình"
+            }
+
+            val now = System.currentTimeMillis()
+            transaction.update(
+                postRef,
+                mapOf(
+                    "postStatus" to post.postStatus,
+                    "acceptedRequestId" to acceptedRequest.requestId,
+                    "updatedAt" to now
                 )
-            }
+            )
+            transaction.update(
+                winnerRef,
+                mapOf(
+                    "requestStatus" to RequestStatus.ACCEPTED,
+                    "updatedAt" to now
+                )
+            )
+            // FB-09: Chỉ chia sẻ thông tin liên hệ trong contactShares/{requestId} sau khi ACCEPTED
+            transaction.set(
+                contactRef,
+                mapOf(
+                    "requestId" to acceptedRequest.requestId,
+                    "postId" to post.postId,
+                    "ownerId" to post.ownerId,
+                    "requesterId" to acceptedRequest.requesterId,
+                    "ownerName" to (owner?.fullName?.ifBlank { post.ownerName } ?: post.ownerName),
+                    "ownerPhone" to (owner?.phone?.ifBlank { post.ownerPhone } ?: post.ownerPhone),
+                    "ownerZalo" to (owner?.zaloPhone?.ifBlank { owner.phone } ?: post.ownerPhone),
+                    "requesterName" to (requester?.fullName?.ifBlank { acceptedRequest.requesterName } ?: acceptedRequest.requesterName),
+                    "requesterPhone" to (requester?.phone?.ifBlank { acceptedRequest.requesterPhone } ?: acceptedRequest.requesterPhone),
+                    "requesterZalo" to (requester?.zaloPhone?.ifBlank { requester.phone } ?: acceptedRequest.requesterPhone),
+                    "pickupLocation" to post.pickupLocation,
+                    "updatedAt" to now
+                )
+            )
             if (!txSnap.exists() && ownerSnap.exists()) {
                 val currentPoints = (ownerSnap.getLong("greenPoints") ?: 50L).toInt()
-                transaction.update(ownerRef, "greenPoints", currentPoints + rewardPoints)
+                transaction.update(
+                    ownerRef,
+                    mapOf(
+                        "greenPoints" to (currentPoints + rewardPoints),
+                        "updatedAt" to now
+                    )
+                )
                 transaction.set(
                     txRef,
                     mapOf(
@@ -592,12 +906,56 @@ object FirebaseSyncManager {
                         "postId" to post.postId,
                         "points" to rewardPoints,
                         "reason" to "ACCEPT_REQUEST",
-                        "createdAt" to System.currentTimeMillis()
+                        "createdAt" to now
                     )
                 )
             }
-        }.addOnFailureListener { e -> Log.w(TAG, "syncAcceptRequestTransaction lỗi: ${e.message}") }
+            Unit
+        }.addOnSuccessListener {
+            reconcileCompetingPendingRequests(db, post.postId, acceptedRequest.requestId)
+        }.addOnFailureListener { e ->
+            Log.w(TAG, "syncAcceptRequestTransaction lỗi: ${e.message}")
+        }
     }
+
+    /** Hòa giải an toàn mọi yêu cầu PENDING còn lại của bài đăng trên máy chủ (có thể chạy lại an toàn). */
+    private fun reconcileCompetingPendingRequests(
+        db: FirebaseFirestore,
+        postId: String,
+        acceptedRequestId: String
+    ) {
+        db.collection(COL_REQUESTS)
+            .whereEqualTo("postId", postId)
+            .whereEqualTo("requestStatus", RequestStatus.PENDING)
+            .get()
+            .addOnSuccessListener { snap ->
+                val toReject = snap.documents.filter { it.id != acceptedRequestId }
+                if (toReject.isEmpty()) return@addOnSuccessListener
+                val batch = db.batch()
+                val now = System.currentTimeMillis()
+                toReject.forEach { doc ->
+                    batch.update(
+                        doc.reference,
+                        mapOf(
+                            "requestStatus" to RequestStatus.REJECTED,
+                            "rejectReason" to "Chủ bài đăng đã chọn trao cho sinh viên khác",
+                            "updatedAt" to now
+                        )
+                    )
+                }
+                batch.commit()
+                    .addOnFailureListener { e -> Log.w(TAG, "Hòa giải yêu cầu còn lại lỗi: ${e.message}") }
+            }
+    }
+
+    private fun publicProfileToMap(user: User): Map<String, Any> = mapOf(
+        "userId" to user.userId,
+        "fullName" to user.fullName,
+        "className" to user.className,
+        "avatarUrl" to user.avatarUrl,
+        "greenPoints" to user.greenPoints,
+        "updatedAt" to System.currentTimeMillis()
+    )
 
     /** Không bao giờ đẩy mật khẩu dạng văn bản thô lên Cloud Firestore. */
     private fun userToMap(user: User): Map<String, Any> = mapOf(
@@ -615,12 +973,12 @@ object FirebaseSyncManager {
         "updatedAt" to System.currentTimeMillis()
     )
 
+    /** FB-09: Không lưu ownerPhone vào tài liệu posts công khai trên Firestore. */
     private fun postToMap(post: Post): Map<String, Any?> = mapOf(
         "postId" to post.postId,
         "ownerId" to post.ownerId,
         "ownerName" to post.ownerName,
         "ownerClass" to post.ownerClass,
-        "ownerPhone" to post.ownerPhone,
         "categoryId" to post.categoryId,
         "categoryName" to post.categoryName,
         "title" to post.title,
@@ -636,9 +994,11 @@ object FirebaseSyncManager {
         "createdAt" to post.createdAt,
         "hiddenBy" to post.hiddenBy,
         "hiddenFromStatus" to post.hiddenFromStatus,
+        "acceptedRequestId" to post.acceptedRequestId,
         "updatedAt" to System.currentTimeMillis()
     )
 
+    /** FB-09: Không sao chép ownerPhone/requesterPhone vào requests trên Firestore; chỉ chia sẻ qua contactShares khi ACCEPTED. */
     private fun requestToMap(req: ExchangeRequest): Map<String, Any> = mapOf(
         "requestId" to req.requestId,
         "postId" to req.postId,
@@ -647,12 +1007,10 @@ object FirebaseSyncManager {
         "pickupLocation" to req.pickupLocation,
         "ownerId" to req.ownerId,
         "ownerName" to req.ownerName,
-        "ownerPhone" to req.ownerPhone,
         "requesterId" to req.requesterId,
         "requesterName" to req.requesterName,
         "requesterStudentId" to req.requesterStudentId,
         "requesterClass" to req.requesterClass,
-        "requesterPhone" to req.requesterPhone,
         "message" to req.message,
         "requestStatus" to req.requestStatus,
         "rejectReason" to req.rejectReason,

@@ -75,8 +75,12 @@ class CreatePostViewModel(application: Application) : AndroidViewModel(applicati
         }
         val targetPostId = editingPostId ?: "p_${UUID.randomUUID().toString().take(6)}"
 
-        // Nếu Firebase Storage đang hoạt động, tải ảnh lên Cloud Storage trước để máy khác xem được
-        postRepository.uploadPostImages(targetPostId, finalImages) { uploadedImages ->
+        // Nếu Firebase Storage đang hoạt động, tải ảnh lên Cloud Storage trước; không lưu URI local nếu upload lỗi
+        postRepository.uploadPostImages(currentUser.userId, targetPostId, finalImages) { uploadedImages, uploadError ->
+            if (uploadError != null) {
+                _createResult.postValue(CreatePostResult.Error(uploadError))
+                return@uploadPostImages
+            }
             val coverImage = uploadedImages.firstOrNull() ?: finalImages.first()
             if (editingPostId == null) {
                 val newPost = Post(
