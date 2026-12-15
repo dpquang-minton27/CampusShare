@@ -68,12 +68,12 @@ jobs:
         with:
           node-version: "22"
       - run: npm --prefix rules-tests ci --no-audit --no-fund
-      - name: Test Firestore security and realtime on isolated demo emulator
+      - name: Test Firestore and Storage security on isolated demo emulators
         run: |
           set -o pipefail
-          npx --yes firebase-tools@14 emulators:exec --project demo-campusshare-p0-test --only firestore "npm --prefix rules-tests test" 2>&1 | tee firestore-rules-test.log
+          npx --yes firebase-tools@14 emulators:exec --project demo-campusshare-p0-test --only firestore,storage "npm --prefix rules-tests test" 2>&1 | tee firestore-rules-test.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: firestore-emulator-test-report
+          name: firebase-emulator-test-report
           path: firestore-rules-test.log
