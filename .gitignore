@@ -25,5 +25,4 @@ build*.txt
 /CampusShare_fix_*.patch
 /CampusShare_CS01-CS16_*.patch
 /.idea/appInsightsSettings.xml
-/app/google-services.json
 *.patch
