@@ -1,0 +1,213 @@
+diff --git a/README.md b/README.md
+index 223ff9acf9cecf12312f1c35f09a34ba175dd759..a4c0f7e84f63a47772690cb72b245caa14883e32 100644
+--- a/README.md
++++ b/README.md
+@@ -45,12 +45,16 @@
+ 
+ ### Các lệnh Gradle (Windows PowerShell)
+ ```powershell
+-# Firebase (mặc định, cần app/google-services.json và Rules đã triển khai)
+-.\gradlew.bat :app:assembleDebug :app:testDebugUnitTest -PcampusshareBackend=firebase
++# Build Firebase (cần app/google-services.json và Rules đã triển khai)
++.\gradlew.bat :app:assembleDebug -PcampusshareBackend=firebase
+ 
+-# Demo Local (không cần google-services.json, chỉ dùng Debug)
++# Build và chạy bộ unit test dùng dữ liệu mẫu Local (không cần google-services.json)
+ .\gradlew.bat :app:assembleDebug :app:testDebugUnitTest -PcampusshareBackend=local
+ 
++# Kiểm thử Firestore Rules riêng trên Emulator (cần Firebase CLI và Node.js)
++npm --prefix rules-tests install
++firebase emulators:exec --project demo-campusshare-p0-test --only firestore "npm --prefix rules-tests test"
++
+ # Đóng gói tệp Android App Bundle (.aab) bản Debug
+ .\gradlew.bat :app:bundleDebug
+ ```
+@@ -74,7 +78,7 @@
+ ---
+ 
+ ## 4. Kiểm thử tự động (Unit Test)
+-Bộ kiểm thử trong `app/src/test/java/com/example/baocaocuoiky/CampusShareMvvmUnitTest.kt` gồm **22 ca JUnit 4** (tổng 23 ca nếu tính cả `ExampleUnitTest`) bao phủ:
++Bộ kiểm thử trong `app/src/test/java/com/example/baocaocuoiky/CampusShareMvvmUnitTest.kt` gồm **24 ca JUnit 4** (tổng 25 ca nếu tính cả `ExampleUnitTest`) dùng dữ liệu mẫu **Local**, chạy với `-PcampusshareBackend=local`. Khi chọn Firebase, 24 ca Local được đánh dấu **skipped** bằng JUnit assumption; đây không phải kết quả xác nhận Firebase hoạt động đúng. Kiểm thử Firestore Rules chạy riêng bằng Emulator theo lệnh ở trên. Bộ Local bao phủ:
+ - Bộ lọc tìm kiếm 5 tiêu chí (từ khóa không dấu, danh mục, loại tin, độ mới `>= %`, trạng thái không rò rỉ `PENDING`/`HIDDEN`).
+ - Lưu đủ trường khi sửa bài, bảo vệ trường bất biến (`ownerId`, `postStatus`, `requestCount`, `createdAt`), chặn xóa bài đã hoàn tất (`TAKEN`/`EXCHANGED`).
+ - Ẩn/hiện bài đăng: giữ nguyên trạng thái `PENDING` khi khôi phục, chặn chủ bài tự mở lại bài bị Admin ẩn (`hiddenBy == "ADMIN"`).
+diff --git a/app/src/main/java/com/example/baocaocuoiky/data/remote/FirebaseSyncManager.kt b/app/src/main/java/com/example/baocaocuoiky/data/remote/FirebaseSyncManager.kt
+index 635dc5638a0752cfe9773395302984aa6e4f6446..4ab503c8f178bdc00430e7cc82810f71dfe1ae0b 100644
+--- a/app/src/main/java/com/example/baocaocuoiky/data/remote/FirebaseSyncManager.kt
++++ b/app/src/main/java/com/example/baocaocuoiky/data/remote/FirebaseSyncManager.kt
+@@ -611,7 +611,7 @@ object FirebaseSyncManager {
+                 if (key !in reconciliationInFlight && key !in reconciliationDone) {
+                     reconciliationInFlight.add(key)
+                     FirestoreCommandService.retryReconcileAcceptedPost(
+-                        key, requireNotNull(post.acceptedRequestId), uid
++                        post.postId, requireNotNull(post.acceptedRequestId), uid
+                     ) { ok ->
+                         reconciliationInFlight.remove(key)
+                         if (ok) reconciliationDone.add(key)
+diff --git a/app/src/main/java/com/example/baocaocuoiky/data/repository/SessionRepository.kt b/app/src/main/java/com/example/baocaocuoiky/data/repository/SessionRepository.kt
+index d49ffa2504e02c6a09f60c0d07a5d9a817e00f7c..5074734ae7ed919d281ce9bb03df649e9b65d486 100644
+--- a/app/src/main/java/com/example/baocaocuoiky/data/repository/SessionRepository.kt
++++ b/app/src/main/java/com/example/baocaocuoiky/data/repository/SessionRepository.kt
+@@ -225,6 +225,14 @@ class SessionRepository(context: Context) {
+     }
+ 
+     fun getAvatarUri(userId: String): Uri? {
++        // Firebase profiles use the synchronized URL, never a stale device-local override.
++        if (BuildConfig.CAMPUSSHARE_BACKEND == "firebase") {
++            return getCurrentUser()
++                ?.takeIf { it.userId == userId }
++                ?.avatarUrl
++                ?.takeIf { it.isNotBlank() }
++                ?.let { Uri.parse(it) }
++        }
+         return ProfileLocalStore.avatarUri(appContext, userId)
+     }
+ 
+diff --git a/app/src/main/java/com/example/baocaocuoiky/ui/home/EditPostActivity.kt b/app/src/main/java/com/example/baocaocuoiky/ui/home/EditPostActivity.kt
+index f60f595696dce986dc42c414f89198cf0b1b317f..9b0232614f51e47b6e36ffa46455766d0060893c 100644
+--- a/app/src/main/java/com/example/baocaocuoiky/ui/home/EditPostActivity.kt
++++ b/app/src/main/java/com/example/baocaocuoiky/ui/home/EditPostActivity.kt
+@@ -78,6 +78,10 @@ class EditPostActivity : AppCompatActivity() {
+             }
+         }
+ 
++        viewModel.isSaving.observe(this) { saving ->
++            binding.btnSavePost.isEnabled = !saving
++            binding.layoutPhotoPicker.isEnabled = !saving
++        }
+         viewModel.saveResult.observe(this) { result ->
+             when (result) {
+                 EditPostSaveResult.Success -> {
+diff --git a/app/src/main/java/com/example/baocaocuoiky/ui/home/EditPostViewModel.kt b/app/src/main/java/com/example/baocaocuoiky/ui/home/EditPostViewModel.kt
+index 086781fa753a0fbdb13549eb68a9d8a8dbca2d5d..7fede54b6b263f9045d458c812777fc17ea12a40 100644
+--- a/app/src/main/java/com/example/baocaocuoiky/ui/home/EditPostViewModel.kt
++++ b/app/src/main/java/com/example/baocaocuoiky/ui/home/EditPostViewModel.kt
+@@ -32,6 +32,10 @@ class EditPostViewModel(application: Application) : AndroidViewModel(application
+     private val _saveResult = MutableLiveData<EditPostSaveResult>()
+     val saveResult: LiveData<EditPostSaveResult> = _saveResult
+ 
++    private val _isSaving = MutableLiveData(false)
++    val isSaving: LiveData<Boolean> = _isSaving
++    private var saveInFlight = false
++
+     fun loadPost(postId: String) {
+         val loaded = postRepository.getPostById(postId)
+         if (loaded == null) {
+@@ -57,6 +61,7 @@ class EditPostViewModel(application: Application) : AndroidViewModel(application
+         exchangeNote: String,
+         imageUrl: String
+     ) {
++        if (saveInFlight) return
+         val uid = sessionRepository.getCurrentUser()?.userId
+         if (uid == null) {
+             _saveResult.value = EditPostSaveResult.Failure("Vui lòng đăng nhập lại")
+@@ -123,10 +128,18 @@ class EditPostViewModel(application: Application) : AndroidViewModel(application
+             imageUrls = updatedImages
+         )
+ 
++        saveInFlight = true
++        _isSaving.value = true
++        fun finishSave(result: EditPostSaveResult) {
++            saveInFlight = false
++            _isSaving.value = false
++            _saveResult.value = result
++        }
++
+         // Storage upload must finish before Firestore receives the new image URLs.
+         postRepository.uploadPostImages(uid, postId, updatedImages) { urls, uploadError ->
+             if (uploadError != null) {
+-                _saveResult.postValue(EditPostSaveResult.Failure(uploadError))
++                finishSave(EditPostSaveResult.Failure(uploadError))
+                 return@uploadPostImages
+             }
+             val finalPost = updatedPost.copy(
+@@ -137,11 +150,11 @@ class EditPostViewModel(application: Application) : AndroidViewModel(application
+                 if (success) {
+                     postRepository.cleanupNewUploadImages(uid, postId,
+                         oldPost.imageUrls.filterNot { it in urls })
+-                    _saveResult.postValue(EditPostSaveResult.Success)
++                    finishSave(EditPostSaveResult.Success)
+                 } else {
+                     postRepository.cleanupNewUploadImages(uid, postId,
+                         urls.filterNot { it in updatedImages })
+-                    _saveResult.postValue(EditPostSaveResult.Failure(error ?: "Không lưu được bài đăng"))
++                    finishSave(EditPostSaveResult.Failure(error ?: "Không lưu được bài đăng"))
+                 }
+             }
+         }
+diff --git a/app/src/main/java/com/example/baocaocuoiky/ui/profile/EditProfileActivity.kt b/app/src/main/java/com/example/baocaocuoiky/ui/profile/EditProfileActivity.kt
+index 44b0e2c37948607db6b230d46644514db9a83c3a..0d38f0dbfbe74ce9d7a070c54e86c3aa79f2c6eb 100644
+--- a/app/src/main/java/com/example/baocaocuoiky/ui/profile/EditProfileActivity.kt
++++ b/app/src/main/java/com/example/baocaocuoiky/ui/profile/EditProfileActivity.kt
+@@ -71,6 +71,10 @@ class EditProfileActivity : AppCompatActivity() {
+                 .into(binding.imgAvatar)
+         }
+ 
++        viewModel.isSaving.observe(this) { saving ->
++            binding.btnSave.isEnabled = !saving
++            binding.layoutAvatar.isEnabled = !saving
++        }
+         viewModel.updateResult.observe(this) { result ->
+             when (result) {
+                 UpdateProfileResult.Success -> {
+diff --git a/app/src/main/java/com/example/baocaocuoiky/ui/profile/EditProfileViewModel.kt b/app/src/main/java/com/example/baocaocuoiky/ui/profile/EditProfileViewModel.kt
+index c64bbe008f15fafa72d96341b6af0258fda150ca..13f3e934da99c34ae63cf012c4e6cb74bdb7578a 100644
+--- a/app/src/main/java/com/example/baocaocuoiky/ui/profile/EditProfileViewModel.kt
++++ b/app/src/main/java/com/example/baocaocuoiky/ui/profile/EditProfileViewModel.kt
+@@ -28,6 +28,10 @@ class EditProfileViewModel(application: Application) : AndroidViewModel(applicat
+     private val _updateResult = MutableLiveData<UpdateProfileResult>()
+     val updateResult: LiveData<UpdateProfileResult> = _updateResult
+ 
++    private val _isSaving = MutableLiveData(false)
++    val isSaving: LiveData<Boolean> = _isSaving
++    private var saveInFlight = false
++
+     private var pendingAvatarUri: Uri? = null
+ 
+     fun loadCurrentUser() {
+@@ -52,6 +56,7 @@ class EditProfileViewModel(application: Application) : AndroidViewModel(applicat
+         className: String,
+         contact: String
+     ) {
++        if (saveInFlight) return
+         val trimmedName = name.trim()
+         val trimmedClass = className.trim()
+         val trimmedContact = contact.trim()
+@@ -95,7 +100,11 @@ class EditProfileViewModel(application: Application) : AndroidViewModel(applicat
+             zaloPhone = trimmedContact
+         )
+ 
++        saveInFlight = true
++        _isSaving.value = true
+         sessionRepository.updateProfileConfirmed(updated, pendingAvatarUri) { ok, error ->
++            saveInFlight = false
++            _isSaving.value = false
+             if (ok) {
+                 _currentUser.postValue(updated)
+                 pendingAvatarUri = null
+diff --git a/app/src/test/java/com/example/baocaocuoiky/CampusShareMvvmUnitTest.kt b/app/src/test/java/com/example/baocaocuoiky/CampusShareMvvmUnitTest.kt
+index be33f6e4327f0a2f3f02a0470b8c8f6e9ef80382..e6b4aa94e7144f8c62cb4b487468e9edfe31aea1 100644
+--- a/app/src/test/java/com/example/baocaocuoiky/CampusShareMvvmUnitTest.kt
++++ b/app/src/test/java/com/example/baocaocuoiky/CampusShareMvvmUnitTest.kt
+@@ -18,10 +18,21 @@ import org.junit.Assert.assertFalse
+ import org.junit.Assert.assertNotNull
+ import org.junit.Assert.assertNull
+ import org.junit.Assert.assertTrue
++import org.junit.Assume.assumeTrue
++import org.junit.Before
+ import org.junit.Test
+ 
+ class CampusShareMvvmUnitTest {
+ 
++    @Before
++    fun requireLocalDemoBackend() {
++        assumeTrue(
++            "Local fixture suite: run with -PcampusshareBackend=local; " +
++                "Firebase behavior requires separate integration tests.",
++            BuildConfig.CAMPUSSHARE_BACKEND == "local"
++        )
++    }
++
+     private val postRepository = PostRepository()
+     private val requestRepository = RequestRepository()
+     private val userRepository = UserRepository()

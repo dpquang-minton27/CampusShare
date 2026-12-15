@@ -18,9 +18,20 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.Before
 import org.junit.Test
 
 class CampusShareMvvmUnitTest {
+
+    @Before
+    fun requireLocalDemoBackend() {
+        assumeTrue(
+            "Local fixture suite: run with -PcampusshareBackend=local; " +
+                "Firebase behavior requires separate integration tests.",
+            BuildConfig.CAMPUSSHARE_BACKEND == "local"
+        )
+    }
 
     private val postRepository = PostRepository()
     private val requestRepository = RequestRepository()

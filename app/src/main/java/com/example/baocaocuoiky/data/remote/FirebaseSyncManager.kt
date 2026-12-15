@@ -611,7 +611,7 @@ object FirebaseSyncManager {
                 if (key !in reconciliationInFlight && key !in reconciliationDone) {
                     reconciliationInFlight.add(key)
                     FirestoreCommandService.retryReconcileAcceptedPost(
-                        key, requireNotNull(post.acceptedRequestId), uid
+                        post.postId, requireNotNull(post.acceptedRequestId), uid
                     ) { ok ->
                         reconciliationInFlight.remove(key)
                         if (ok) reconciliationDone.add(key)

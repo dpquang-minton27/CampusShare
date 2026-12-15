@@ -28,6 +28,10 @@ class EditProfileViewModel(application: Application) : AndroidViewModel(applicat
     private val _updateResult = MutableLiveData<UpdateProfileResult>()
     val updateResult: LiveData<UpdateProfileResult> = _updateResult
 
+    private val _isSaving = MutableLiveData(false)
+    val isSaving: LiveData<Boolean> = _isSaving
+    private var saveInFlight = false
+
     private var pendingAvatarUri: Uri? = null
 
     fun loadCurrentUser() {
@@ -52,6 +56,7 @@ class EditProfileViewModel(application: Application) : AndroidViewModel(applicat
         className: String,
         contact: String
     ) {
+        if (saveInFlight) return
         val trimmedName = name.trim()
         val trimmedClass = className.trim()
         val trimmedContact = contact.trim()
@@ -95,7 +100,11 @@ class EditProfileViewModel(application: Application) : AndroidViewModel(applicat
             zaloPhone = trimmedContact
         )
 
+        saveInFlight = true
+        _isSaving.value = true
         sessionRepository.updateProfileConfirmed(updated, pendingAvatarUri) { ok, error ->
+            saveInFlight = false
+            _isSaving.value = false
             if (ok) {
                 _currentUser.postValue(updated)
                 pendingAvatarUri = null

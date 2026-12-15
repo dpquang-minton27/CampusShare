@@ -32,6 +32,10 @@ class EditPostViewModel(application: Application) : AndroidViewModel(application
     private val _saveResult = MutableLiveData<EditPostSaveResult>()
     val saveResult: LiveData<EditPostSaveResult> = _saveResult
 
+    private val _isSaving = MutableLiveData(false)
+    val isSaving: LiveData<Boolean> = _isSaving
+    private var saveInFlight = false
+
     fun loadPost(postId: String) {
         val loaded = postRepository.getPostById(postId)
         if (loaded == null) {
@@ -57,6 +61,7 @@ class EditPostViewModel(application: Application) : AndroidViewModel(application
         exchangeNote: String,
         imageUrl: String
     ) {
+        if (saveInFlight) return
         val uid = sessionRepository.getCurrentUser()?.userId
         if (uid == null) {
             _saveResult.value = EditPostSaveResult.Failure("Vui lòng đăng nhập lại")
@@ -123,10 +128,18 @@ class EditPostViewModel(application: Application) : AndroidViewModel(application
             imageUrls = updatedImages
         )
 
+        saveInFlight = true
+        _isSaving.value = true
+        fun finishSave(result: EditPostSaveResult) {
+            saveInFlight = false
+            _isSaving.value = false
+            _saveResult.value = result
+        }
+
         // Storage upload must finish before Firestore receives the new image URLs.
         postRepository.uploadPostImages(uid, postId, updatedImages) { urls, uploadError ->
             if (uploadError != null) {
-                _saveResult.postValue(EditPostSaveResult.Failure(uploadError))
+                finishSave(EditPostSaveResult.Failure(uploadError))
                 return@uploadPostImages
             }
             val finalPost = updatedPost.copy(
@@ -137,11 +150,11 @@ class EditPostViewModel(application: Application) : AndroidViewModel(application
                 if (success) {
                     postRepository.cleanupNewUploadImages(uid, postId,
                         oldPost.imageUrls.filterNot { it in urls })
-                    _saveResult.postValue(EditPostSaveResult.Success)
+                    finishSave(EditPostSaveResult.Success)
                 } else {
                     postRepository.cleanupNewUploadImages(uid, postId,
                         urls.filterNot { it in updatedImages })
-                    _saveResult.postValue(EditPostSaveResult.Failure(error ?: "Không lưu được bài đăng"))
+                    finishSave(EditPostSaveResult.Failure(error ?: "Không lưu được bài đăng"))
                 }
             }
         }

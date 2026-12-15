@@ -71,6 +71,10 @@ class EditProfileActivity : AppCompatActivity() {
                 .into(binding.imgAvatar)
         }
 
+        viewModel.isSaving.observe(this) { saving ->
+            binding.btnSave.isEnabled = !saving
+            binding.layoutAvatar.isEnabled = !saving
+        }
         viewModel.updateResult.observe(this) { result ->
             when (result) {
                 UpdateProfileResult.Success -> {

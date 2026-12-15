@@ -78,6 +78,10 @@ class EditPostActivity : AppCompatActivity() {
             }
         }
 
+        viewModel.isSaving.observe(this) { saving ->
+            binding.btnSavePost.isEnabled = !saving
+            binding.layoutPhotoPicker.isEnabled = !saving
+        }
         viewModel.saveResult.observe(this) { result ->
             when (result) {
                 EditPostSaveResult.Success -> {

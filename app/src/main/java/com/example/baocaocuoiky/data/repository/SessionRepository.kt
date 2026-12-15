@@ -225,6 +225,14 @@ class SessionRepository(context: Context) {
     }
 
     fun getAvatarUri(userId: String): Uri? {
+        // Firebase profiles use the synchronized URL, never a stale device-local override.
+        if (BuildConfig.CAMPUSSHARE_BACKEND == "firebase") {
+            return getCurrentUser()
+                ?.takeIf { it.userId == userId }
+                ?.avatarUrl
+                ?.takeIf { it.isNotBlank() }
+                ?.let { Uri.parse(it) }
+        }
         return ProfileLocalStore.avatarUri(appContext, userId)
     }
 
