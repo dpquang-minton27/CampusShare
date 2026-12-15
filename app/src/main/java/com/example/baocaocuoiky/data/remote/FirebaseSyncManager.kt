@@ -1,5 +1,6 @@
 package com.example.baocaocuoiky.data.remote
 
+import com.example.baocaocuoiky.BuildConfig
 import android.content.Context
 import android.util.Log
 import androidx.lifecycle.LiveData
@@ -66,6 +67,13 @@ object FirebaseSyncManager {
     val syncVersion: LiveData<Long> = _syncVersion
 
     fun init(context: Context) {
+        if (BuildConfig.CAMPUSSHARE_BACKEND != "firebase") {
+            isFirebaseActive = false
+            Log.i(TAG, "Backend LOCAL được chọn tường minh")
+            return
+        }
+        // Do not show sample accounts/posts when a Firebase configuration is broken.
+        AppDataStore.clearFirebaseCache()
         try {
             val app = FirebaseApp.getApps(context)
                 .firstOrNull()
@@ -90,8 +98,6 @@ object FirebaseSyncManager {
 
             firestore = db
             isFirebaseActive = true
-
-            AppDataStore.clearFirebaseCache()
 
             val auth = FirebaseAuth.getInstance(app)
 

@@ -4,7 +4,9 @@ import com.example.baocaocuoiky.data.model.*
 import com.example.baocaocuoiky.data.remote.FirebaseSyncManager
 import java.util.UUID
 import com.example.baocaocuoiky.data.remote.FirebaseAuthService
+
 // Đặt ngay phía trên dòng: object AppDataStore {
+
 data class CategoryItem(
     val id: String,
     val name: String,

@@ -119,6 +119,33 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
         return lockedNow
     }
 
+    fun approvePostConfirmed(postId: String, onComplete: (Boolean, String?) -> Unit) {
+        val uid = sessionRepository.getCurrentUser()?.userId
+        if (uid == null) { onComplete(false, "Phiên Admin đã hết hạn"); return }
+        postRepository.adminApprovePostConfirmed(postId, uid) { ok, error ->
+            if (ok) loadPosts()
+            onComplete(ok, error)
+        }
+    }
+
+    fun hidePostConfirmed(postId: String, onComplete: (Boolean, String?) -> Unit) {
+        val uid = sessionRepository.getCurrentUser()?.userId
+        if (uid == null) { onComplete(false, "Phiên Admin đã hết hạn"); return }
+        postRepository.adminHidePostConfirmed(postId, uid) { ok, error ->
+            if (ok) loadPosts()
+            onComplete(ok, error)
+        }
+    }
+
+    fun toggleLockUserConfirmed(userId: String, onComplete: (Boolean?, String?) -> Unit) {
+        val uid = sessionRepository.getCurrentUser()?.userId
+        if (uid == null) { onComplete(null, "Phiên Admin đã hết hạn"); return }
+        userRepository.toggleLockUserConfirmed(userId, uid) { lockedNow, error ->
+            if (lockedNow != null) loadUsers()
+            onComplete(lockedNow, error)
+        }
+    }
+
     fun logout() {
         sessionRepository.clearSession()
     }

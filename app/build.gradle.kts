@@ -2,8 +2,21 @@ plugins {
     alias(libs.plugins.android.application)
 }
 
-// Tự động kích hoạt Google Services plugin khi nhóm đặt file app/google-services.json vào dự án
-if (file("google-services.json").exists()) {
+// Select explicitly: -PcampusshareBackend=firebase (default) or -PcampusshareBackend=local.
+// Release builds must never silently run the in-memory demo backend.
+val campusshareBackend = providers.gradleProperty("campusshareBackend").orNull ?: "firebase"
+require(campusshareBackend == "firebase" || campusshareBackend == "local") {
+    "Invalid campusshareBackend=$campusshareBackend (expected firebase or local)"
+}
+if (campusshareBackend == "local" && gradle.startParameter.taskNames.any {
+        it.contains("Release", ignoreCase = true) || it.endsWith(":build")
+    }) {
+    error("Local demo backend is for Debug only; use -PcampusshareBackend=firebase for Release")
+}
+if (campusshareBackend == "firebase") {
+    require(file("google-services.json").isFile) {
+        "Firebase build requires app/google-services.json with applicationId com.example.baocaocuoiky"
+    }
     apply(plugin = "com.google.gms.google-services")
 }
 
@@ -19,6 +32,7 @@ android {
         targetSdk = 37
         versionCode = 1
         versionName = "1.0"
+        buildConfigField("String", "CAMPUSSHARE_BACKEND", "\"$campusshareBackend\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -38,6 +52,7 @@ android {
 
     buildFeatures {
         viewBinding = true
+        buildConfig = true
     }
 }
 

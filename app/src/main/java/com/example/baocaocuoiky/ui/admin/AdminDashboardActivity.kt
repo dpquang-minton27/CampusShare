@@ -63,23 +63,26 @@ class AdminDashboardActivity : AppCompatActivity() {
                 })
             },
             onApprove = { post ->
-                val ok = viewModel.approvePost(post.postId)
-                val msg = if (ok) "Đã duyệt bài \"${post.title}\"" else "Không thể duyệt bài đăng này"
-                Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
-                refreshUI()
+                viewModel.approvePostConfirmed(post.postId) { ok, error ->
+                    val msg = if (ok) "Đã duyệt bài: ${post.title}"
+                              else error ?: "Không thể duyệt bài trên Firestore"
+                    Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+                    if (ok) refreshUI()
+                }
             },
             onDelete = { post -> showRejectDialog(post) }
         )
 
         userAdapter = AdminUserAdapter(emptyList()) { user ->
-            val lockedNow = viewModel.toggleLockUser(user.userId)
-            val msg = when (lockedNow) {
-                true -> "Đã khóa tài khoản ${user.fullName}"
-                false -> "Đã mở khóa ${user.fullName}"
-                null -> "Không có quyền thay đổi trạng thái tài khoản này"
+            viewModel.toggleLockUserConfirmed(user.userId) { lockedNow, error ->
+                val msg = when (lockedNow) {
+                    true -> "Đã khóa tài khoản ${user.fullName}"
+                    false -> "Đã mở khóa ${user.fullName}"
+                    null -> error ?: "Không có quyền thay đổi trạng thái tài khoản này"
+                }
+                Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+                if (lockedNow != null) refreshUI()
             }
-            Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
-            refreshUI()
         }
 
         binding.rvAdminList.layoutManager = LinearLayoutManager(this)
@@ -214,10 +217,15 @@ class AdminDashboardActivity : AppCompatActivity() {
             val note = dialogBinding.edtCustomReason.text.toString().trim()
             val finalReason = if (note.isNotEmpty()) "$selectedText ($note)" else selectedText
 
-            viewModel.deletePost(post.postId)
-            Toast.makeText(this, "Đã gỡ bài: $finalReason", Toast.LENGTH_LONG).show()
-            dialog.dismiss()
-            refreshUI()
+            viewModel.hidePostConfirmed(post.postId) { ok, error ->
+                val msg = if (ok) "Đã ẩn bài: $finalReason"
+                          else error ?: "Không gỡ được bài trên Firestore"
+                Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+                if (ok) {
+                    dialog.dismiss()
+                    refreshUI()
+                }
+            }
         }
 
         dialog.show()

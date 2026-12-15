@@ -1,5 +1,6 @@
 package com.example.baocaocuoiky.data.repository
 
+import com.example.baocaocuoiky.BuildConfig
 import androidx.lifecycle.LiveData
 import com.example.baocaocuoiky.data.local.AppDataStore
 import com.example.baocaocuoiky.data.model.ContactInfo
@@ -42,7 +43,7 @@ class RequestRepository {
         message: String,
         onComplete: (Boolean, String?) -> Unit
     ) {
-        if (FirebaseAuthService.isAvailable()) {
+        if ((BuildConfig.CAMPUSSHARE_BACKEND == "firebase")) {
             FirestoreCommandService.sendRequest(postId, actingUserId, message, onComplete)
         } else {
             val request = sendRequest(postId, actingUserId, message)
@@ -59,18 +60,18 @@ class RequestRepository {
     }
     
     fun cancelRequest(requestId: String, actingUserId: String): Boolean {
-        if (FirebaseAuthService.isAvailable()) return false
+        if ((BuildConfig.CAMPUSSHARE_BACKEND == "firebase")) return false
         return AppDataStore.cancelRequest(requestId, actingUserId)
     }
     
     fun rejectRequest(requestId: String, reason: String, actingUserId: String): Boolean {
-        if (FirebaseAuthService.isAvailable()) return false
+        if ((BuildConfig.CAMPUSSHARE_BACKEND == "firebase")) return false
         return AppDataStore.rejectRequest(requestId, reason, actingUserId)
     }
     
     fun cancelRequestConfirmed(requestId: String, actingUserId: String,
                                onComplete: (Boolean, String?) -> Unit) {
-        if (FirebaseAuthService.isAvailable()) {
+        if ((BuildConfig.CAMPUSSHARE_BACKEND == "firebase")) {
             FirestoreCommandService.cancelRequestConfirmed(requestId, actingUserId, onComplete)
         } else {
             val ok = cancelRequest(requestId, actingUserId)
@@ -80,7 +81,7 @@ class RequestRepository {
 
     fun rejectRequestConfirmed(requestId: String, reason: String, actingUserId: String,
                                onComplete: (Boolean, String?) -> Unit) {
-        if (FirebaseAuthService.isAvailable()) {
+        if ((BuildConfig.CAMPUSSHARE_BACKEND == "firebase")) {
             FirestoreCommandService.rejectRequestConfirmed(requestId, actingUserId, reason, onComplete)
         } else {
             val ok = rejectRequest(requestId, reason, actingUserId)
@@ -99,7 +100,7 @@ class RequestRepository {
         actingUserId: String,
         onComplete: (Int?, String?) -> Unit
     ) {
-        if (FirebaseAuthService.isAvailable()) {
+        if ((BuildConfig.CAMPUSSHARE_BACKEND == "firebase")) {
             FirestoreCommandService.acceptRequest(postId, requestId, actingUserId, onComplete)
         } else {
             val ok = acceptRequest(postId, requestId, actingUserId)

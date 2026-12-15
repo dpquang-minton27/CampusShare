@@ -75,9 +75,11 @@ class AdminPostDetailActivity : AppCompatActivity() {
             }
 
             binding.btnDetailApprove.setOnClickListener {
-                viewModel.approvePost(post.postId)
-                Toast.makeText(this, "Đã duyệt hiển thị bài đăng!", Toast.LENGTH_SHORT).show()
-                finish()
+                viewModel.approvePostConfirmed(post.postId) { ok, error ->
+                    Toast.makeText(this, if (ok) "Đã duyệt hiển thị bài đăng!"
+                        else error ?: "Không thể duyệt trên Firestore", Toast.LENGTH_SHORT).show()
+                    if (ok) finish()
+                }
             }
 
             binding.btnDetailReject.setOnClickListener {
@@ -90,10 +92,14 @@ class AdminPostDetailActivity : AppCompatActivity() {
 
                 dialogBinding.btnCancelReject.setOnClickListener { dialog.dismiss() }
                 dialogBinding.btnConfirmReject.setOnClickListener {
-                    viewModel.deletePost(post.postId)
-                    Toast.makeText(this, "Đã gỡ bài đăng vi phạm!", Toast.LENGTH_SHORT).show()
-                    dialog.dismiss()
-                    finish()
+                    viewModel.hidePostConfirmed(post.postId) { ok, error ->
+                        Toast.makeText(this, if (ok) "Đã ẩn bài đăng vi phạm!"
+                            else error ?: "Không thể gỡ bài trên Firestore", Toast.LENGTH_SHORT).show()
+                        if (ok) {
+                            dialog.dismiss()
+                            finish()
+                        }
+                    }
                 }
                 dialog.show()
             }

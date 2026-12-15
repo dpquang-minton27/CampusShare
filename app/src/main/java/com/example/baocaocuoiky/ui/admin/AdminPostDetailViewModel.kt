@@ -35,6 +35,24 @@ class AdminPostDetailViewModel(application: Application) : AndroidViewModel(appl
         return postRepository.adminApprovePost(postId, actingAdminId = adminId)
     }
 
+    fun approvePostConfirmed(postId: String, onComplete: (Boolean, String?) -> Unit) {
+        val uid = sessionRepository.getCurrentUser()?.userId
+        if (uid == null) { onComplete(false, "Phiên Admin đã hết hạn"); return }
+        postRepository.adminApprovePostConfirmed(postId, uid) { ok, error ->
+            if (ok) loadPost(postId)
+            onComplete(ok, error)
+        }
+    }
+
+    fun hidePostConfirmed(postId: String, onComplete: (Boolean, String?) -> Unit) {
+        val uid = sessionRepository.getCurrentUser()?.userId
+        if (uid == null) { onComplete(false, "Phiên Admin đã hết hạn"); return }
+        postRepository.adminHidePostConfirmed(postId, uid) { ok, error ->
+            if (ok) loadPost(postId)
+            onComplete(ok, error)
+        }
+    }
+
     fun deletePost(postId: String): Boolean {
         val adminId = sessionRepository.getCurrentUser()?.userId ?: return false
         return postRepository.adminDeletePost(postId, actingAdminId = adminId)

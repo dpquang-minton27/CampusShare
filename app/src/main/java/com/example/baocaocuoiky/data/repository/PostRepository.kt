@@ -1,5 +1,7 @@
 package com.example.baocaocuoiky.data.repository
 
+import com.example.baocaocuoiky.data.remote.FirestoreAdminService
+import com.example.baocaocuoiky.BuildConfig
 import androidx.lifecycle.LiveData
 import com.example.baocaocuoiky.data.local.AppDataStore
 import com.example.baocaocuoiky.data.model.Post
@@ -44,7 +46,7 @@ class PostRepository {
         actingUserId: String,
         onComplete: (Int?, String?) -> Unit
     ) {
-        if (FirebaseAuthService.isAvailable()) {
+        if ((BuildConfig.CAMPUSSHARE_BACKEND == "firebase")) {
             FirestoreCommandService.createPostAndAward(post, actingUserId, onComplete)
         } else {
             val points = createPostAndAwardPoints(post, actingUserId)
@@ -54,7 +56,7 @@ class PostRepository {
 
     fun updatePost(post: Post, actingUserId: String): Boolean {
         // Legacy method is for mock mode only. Do not claim a Firebase write succeeded.
-        if (FirebaseAuthService.isAvailable()) return false
+        if ((BuildConfig.CAMPUSSHARE_BACKEND == "firebase")) return false
         if (actingUserId.isBlank() || AppDataStore.isUserLocked(actingUserId)) return false
         val index = AppDataStore.posts.indexOfFirst { it.postId == post.postId }
         if (index == -1) return false
@@ -87,7 +89,7 @@ class PostRepository {
 
     fun updatePostConfirmed(post: Post, actingUserId: String,
                             onComplete: (Boolean, String?) -> Unit) {
-        if (FirebaseAuthService.isAvailable()) {
+        if ((BuildConfig.CAMPUSSHARE_BACKEND == "firebase")) {
             FirestoreCommandService.updatePostContent(post, actingUserId, onComplete)
         } else {
             val ok = updatePost(post, actingUserId)
@@ -97,7 +99,7 @@ class PostRepository {
 
     fun setPostHiddenConfirmed(postId: String, actingUserId: String, hide: Boolean,
                                onComplete: (Boolean, String?) -> Unit) {
-        if (FirebaseAuthService.isAvailable()) {
+        if ((BuildConfig.CAMPUSSHARE_BACKEND == "firebase")) {
             FirestoreCommandService.setPostHidden(postId, actingUserId, hide, onComplete)
         } else {
             val ok = if (hide) hidePost(postId, actingUserId) else restorePost(postId, actingUserId)
@@ -116,17 +118,17 @@ class PostRepository {
 
     fun deletePost(postId: String, actingUserId: String): Boolean {
         // Chưa có workflow xóa cascade an toàn trong Firebase: chỉ dùng Ẩn bài.
-        if (FirebaseAuthService.isAvailable()) return false
+        if ((BuildConfig.CAMPUSSHARE_BACKEND == "firebase")) return false
         return AppDataStore.deletePostByOwner(postId, actingUserId)
     }
 
     fun hidePost(postId: String, actingUserId: String): Boolean {
-        if (FirebaseAuthService.isAvailable()) return false
+        if ((BuildConfig.CAMPUSSHARE_BACKEND == "firebase")) return false
         return AppDataStore.hidePostByOwner(postId, actingUserId)
     }
 
     fun restorePost(postId: String, actingUserId: String): Boolean {
-        if (FirebaseAuthService.isAvailable()) return false
+        if ((BuildConfig.CAMPUSSHARE_BACKEND == "firebase")) return false
         return AppDataStore.restorePostByOwner(postId, actingUserId)
     }
 
@@ -164,10 +166,34 @@ class PostRepository {
     }
 
     fun adminDeletePost(postId: String, actingAdminId: String): Boolean {
-        if (FirebaseAuthService.isAvailable()) return false
+        if ((BuildConfig.CAMPUSSHARE_BACKEND == "firebase")) return false
         return AppDataStore.adminDeletePost(postId, actingAdminId)
     }
     
+    /** Server-confirmed Admin actions. Never return a local-cache success in Firebase mode. */
+    fun adminApprovePostConfirmed(postId: String, adminUid: String,
+                                  onComplete: (Boolean, String?) -> Unit) {
+        if (BuildConfig.CAMPUSSHARE_BACKEND == "firebase") {
+            FirestoreAdminService.approvePost(postId, adminUid, onComplete)
+        } else {
+            val ok = adminApprovePost(postId, adminUid)
+            onComplete(ok, if (ok) null else "Không thể duyệt bài local")
+        }
+    }
+
+    /** Moderation = soft hide; physical delete is explicitly unsupported by Firebase rules. */
+    fun adminHidePostConfirmed(postId: String, adminUid: String,
+                               onComplete: (Boolean, String?) -> Unit) {
+        if (BuildConfig.CAMPUSSHARE_BACKEND == "firebase") {
+            FirestoreAdminService.hidePost(postId, adminUid, onComplete)
+        } else {
+            val existing = getPostById(postId)
+            val ok = existing?.postStatus != PostStatus.HIDDEN &&
+                AppDataStore.adminToggleHidePost(postId, adminUid)?.postStatus == PostStatus.HIDDEN
+            onComplete(ok, if (ok) null else "Không thể gỡ bài local")
+        }
+    }
+
     fun getAllCategories(): List<com.example.baocaocuoiky.data.local.CategoryItem> {
         return AppDataStore.categories.toList()
     }

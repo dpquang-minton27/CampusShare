@@ -1,5 +1,6 @@
 package com.example.baocaocuoiky.data.remote
 
+import com.example.baocaocuoiky.BuildConfig
 import android.net.Uri
 import android.util.Log
 import com.google.firebase.storage.FirebaseStorage
@@ -26,8 +27,16 @@ object FirebaseStorageService {
         rawUris: List<String>,
         onComplete: (List<String>, String?) -> Unit
     ) {
-        if (!FirebaseSyncManager.isFirebaseActive || rawUris.isEmpty()) {
+        if (BuildConfig.CAMPUSSHARE_BACKEND != "firebase") {
             onComplete(rawUris, null)
+            return
+        }
+        if (!FirebaseSyncManager.isFirebaseActive) {
+            onComplete(emptyList(), "Firebase chưa kết nối; không sử dụng ảnh local như ảnh cloud")
+            return
+        }
+        if (rawUris.isEmpty()) {
+            onComplete(emptyList(), null)
             return
         }
         if (rawUris.size > 3) {

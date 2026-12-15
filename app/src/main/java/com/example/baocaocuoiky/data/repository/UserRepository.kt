@@ -1,6 +1,8 @@
 
 package com.example.baocaocuoiky.data.repository
 
+import com.example.baocaocuoiky.data.remote.FirestoreAdminService
+import com.example.baocaocuoiky.BuildConfig
 import com.example.baocaocuoiky.data.local.AppDataStore
 import com.example.baocaocuoiky.data.model.User
 import com.example.baocaocuoiky.data.remote.FirebaseAuthService
@@ -9,7 +11,7 @@ import com.example.baocaocuoiky.data.remote.FirebaseSyncManager
 class UserRepository {
 
     fun isFirebaseAuthEnabled(): Boolean {
-        return FirebaseAuthService.isAvailable()
+        return BuildConfig.CAMPUSSHARE_BACKEND == "firebase"
     }
 
     fun login(
@@ -189,6 +191,17 @@ class UserRepository {
     fun getAllUsers(): List<User> {
         return AppDataStore.registeredAccounts.map {
             it.first
+        }
+    }
+
+    /** Result available only after the server has accepted the action. */
+    fun toggleLockUserConfirmed(userId: String, actingAdminId: String,
+                                onComplete: (Boolean?, String?) -> Unit) {
+        if (BuildConfig.CAMPUSSHARE_BACKEND == "firebase") {
+            FirestoreAdminService.toggleLockUser(userId, actingAdminId, onComplete)
+        } else {
+            val result = toggleLockUser(userId, actingAdminId)
+            onComplete(result, if (result == null) "Không có quyền đổi trạng thái" else null)
         }
     }
 

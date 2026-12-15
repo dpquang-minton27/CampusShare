@@ -1,6 +1,7 @@
 
 package com.example.baocaocuoiky.data.remote
 
+import com.example.baocaocuoiky.BuildConfig
 import android.util.Log
 import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
@@ -10,6 +11,7 @@ object FirebaseAuthService {
     private const val TAG = "FirebaseAuthService"
 
     fun isAvailable(): Boolean {
+        if (BuildConfig.CAMPUSSHARE_BACKEND != "firebase") return false
         return try {
             FirebaseApp.getInstance()
             true

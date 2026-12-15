@@ -1,5 +1,6 @@
 package com.example.baocaocuoiky.data.repository
 
+import com.example.baocaocuoiky.BuildConfig
 import android.content.Context
 import android.net.Uri
 import androidx.lifecycle.LiveData
@@ -26,7 +27,7 @@ class SessionRepository(context: Context) {
 
     fun restoreSession(): SessionRestoreResult {
 
-        if (FirebaseAuthService.isAvailable()) {
+        if ((BuildConfig.CAMPUSSHARE_BACKEND == "firebase")) {
             if (!FirebaseAuthService.isCurrentEmailVerified()) return SessionRestoreResult.None
 
             val uid = FirebaseAuthService.getCurrentUid()
@@ -63,7 +64,7 @@ class SessionRepository(context: Context) {
     fun restoreSessionAsync(
         onResult: (SessionRestoreResult) -> Unit
     ) {
-        if (!FirebaseAuthService.isAvailable()) {
+        if (!(BuildConfig.CAMPUSSHARE_BACKEND == "firebase")) {
             onResult(restoreSession())
             return
         }
@@ -132,7 +133,7 @@ class SessionRepository(context: Context) {
 
     fun saveLoggedInUser(user: User): User {
 
-        if (FirebaseAuthService.isAvailable()) {
+        if ((BuildConfig.CAMPUSSHARE_BACKEND == "firebase")) {
 
             check(
                 FirebaseAuthService.getCurrentUid() == user.userId
@@ -170,7 +171,7 @@ class SessionRepository(context: Context) {
     /** Only signal success after Firestore confirms both profile documents. */
     fun updateProfileConfirmed(updated: User, pendingAvatarUri: Uri? = null,
                                onComplete: (Boolean, String?) -> Unit) {
-        if (!FirebaseAuthService.isAvailable()) {
+        if (!(BuildConfig.CAMPUSSHARE_BACKEND == "firebase")) {
             updateProfile(updated, pendingAvatarUri)
             onComplete(true, null)
             return
@@ -238,7 +239,7 @@ class SessionRepository(context: Context) {
 
     fun clearSession() {
 
-        if (FirebaseAuthService.isAvailable()) {
+        if ((BuildConfig.CAMPUSSHARE_BACKEND == "firebase")) {
             FirebaseSyncManager.detachRealtimeListeners()
 
             FirebaseAuthService.signOut()

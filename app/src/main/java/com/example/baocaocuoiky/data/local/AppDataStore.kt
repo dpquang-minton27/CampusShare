@@ -1,5 +1,6 @@
 package com.example.baocaocuoiky.data.local
 
+import com.example.baocaocuoiky.BuildConfig
 import com.example.baocaocuoiky.data.model.*
 import com.example.baocaocuoiky.data.remote.FirebaseSyncManager
 import java.util.UUID
@@ -300,7 +301,7 @@ object AppDataStore {
 
     fun login(email: String, password: String): User? {
 
-        if (FirebaseAuthService.isAvailable()) {
+        if ((BuildConfig.CAMPUSSHARE_BACKEND == "firebase")) {
             return null
         }
 
@@ -321,7 +322,7 @@ object AppDataStore {
 
     fun register(newUser: User, password: String): Boolean {
 
-        if (FirebaseAuthService.isAvailable()) {
+        if ((BuildConfig.CAMPUSSHARE_BACKEND == "firebase")) {
             return false
         }
 
@@ -341,6 +342,7 @@ object AppDataStore {
 
 
     fun updateUser(updated: User) {
+        if (BuildConfig.CAMPUSSHARE_BACKEND == "firebase") return
         val index = registeredAccounts.indexOfFirst { it.first.userId == updated.userId }
         if (index != -1) {
             val oldPass = registeredAccounts[index].second
@@ -415,7 +417,7 @@ object AppDataStore {
     /** Đọc lại bài đăng & người dùng mới nhất từ store để tránh dùng đối tượng Post cũ từ UI */
     @Synchronized
     fun sendRequestById(postId: String, actingUserId: String, message: String): ExchangeRequest? {
-        if (FirebaseAuthService.isAvailable()) return null
+        if ((BuildConfig.CAMPUSSHARE_BACKEND == "firebase")) return null
         val cleanMessage = message.trim()
         if (postId.isBlank() || actingUserId.isBlank() || cleanMessage.length !in 1..200) return null
         val pIdx = posts.indexOfFirst { it.postId == postId }
@@ -501,7 +503,7 @@ object AppDataStore {
         rewardPoints: Int = 10
     ): Int? {
         // Không ghi dữ liệu local trước khi transaction Firebase xác nhận.
-        if (FirebaseAuthService.isAvailable()) return null
+        if ((BuildConfig.CAMPUSSHARE_BACKEND == "firebase")) return null
         if (actingUserId.isBlank() || post.postId.isBlank() || post.ownerId != actingUserId) return null
         // Chống cộng điểm trùng nếu postId đã tồn tại
         if (posts.any { it.postId == post.postId }) return null
@@ -527,6 +529,7 @@ object AppDataStore {
 
     @Synchronized
     fun cancelRequest(requestId: String, actingUserId: String): Boolean {
+        if (BuildConfig.CAMPUSSHARE_BACKEND == "firebase") return false
         if (actingUserId.isBlank() || isUserLocked(actingUserId)) return false
         val idx = requests.indexOfFirst { it.requestId == requestId }
         if (idx == -1) return false
@@ -547,6 +550,7 @@ object AppDataStore {
         reason: String = "Chủ bài đăng đã từ chối",
         actingUserId: String
     ): Boolean {
+        if (BuildConfig.CAMPUSSHARE_BACKEND == "firebase") return false
         if (actingUserId.isBlank() || isUserLocked(actingUserId)) return false
         val idx = requests.indexOfFirst { it.requestId == requestId }
         if (idx == -1) return false
@@ -566,7 +570,7 @@ object AppDataStore {
     @Synchronized
     fun acceptRequest(postId: String, requestId: String, actingUserId: String): Boolean {
         // Luồng Firebase phải đi qua RequestRepository.acceptRequestConfirmed().
-        if (FirebaseAuthService.isAvailable()) return false
+        if ((BuildConfig.CAMPUSSHARE_BACKEND == "firebase")) return false
         if (actingUserId.isBlank() || isUserLocked(actingUserId)) return false
         val winner = requests.firstOrNull { it.requestId == requestId && it.postId == postId } ?: return false
         val postIdx = posts.indexOfFirst { it.postId == postId }
@@ -680,6 +684,7 @@ object AppDataStore {
 
     @Synchronized
     fun adminToggleHidePost(postId: String, actingAdminId: String): Post? {
+        if (BuildConfig.CAMPUSSHARE_BACKEND == "firebase") return null
         if (!isActiveAdmin(actingAdminId)) return null
         val idx = posts.indexOfFirst { it.postId == postId }
         if (idx == -1) return null
@@ -754,7 +759,7 @@ object AppDataStore {
     }
 
     fun updatePassword(userId: String, newPassword: String): Boolean {
-        if (FirebaseAuthService.isAvailable()) {
+        if ((BuildConfig.CAMPUSSHARE_BACKEND == "firebase")) {
             return false
         }
         val idx = registeredAccounts.indexOfFirst { it.first.userId == userId }
@@ -768,6 +773,7 @@ object AppDataStore {
 
     @Synchronized
     fun adminApprovePost(postId: String, actingAdminId: String): Boolean {
+        if (BuildConfig.CAMPUSSHARE_BACKEND == "firebase") return false
         if (!isActiveAdmin(actingAdminId)) return false
         val idx = posts.indexOfFirst { it.postId == postId }
         if (idx == -1) return false
@@ -780,6 +786,7 @@ object AppDataStore {
 
     @Synchronized
     fun adminToggleLockUser(userId: String, actingAdminId: String): Boolean? {
+        if (BuildConfig.CAMPUSSHARE_BACKEND == "firebase") return null
         if (!isActiveAdmin(actingAdminId)) return null
         val idx = registeredAccounts.indexOfFirst { it.first.userId == userId }
         if (idx == -1) return null
