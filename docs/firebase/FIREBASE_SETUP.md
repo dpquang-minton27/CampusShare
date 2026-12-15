@@ -1,37 +1,54 @@
-# Hướng dẫn cấu hình Firebase cho CampusShare (Phương án B)
+# Firebase setup — CampusShare Nhóm 10
 
-Dự án đã tích hợp sẵn **Firebase Authentication + Cloud Firestore (Offline Persistence + Realtime Sync) + Firebase Storage** trong mã nguồn (`com.example.baocaocuoiky.data.remote`).
+## Project hiện có
+- Firebase project ID: `campusshare-ute`
+- Android application ID: `com.example.baocaocuoiky`
+- Cloud Storage bucket: `campusshare-ute.firebasestorage.app`
+- Android config: `app/google-services.json` (đã có trong nhánh Firebase hiện tại).
+- Không tạo Firebase project mới và không thay project ID nếu chưa được nhóm trưởng đồng ý.
 
-## 1. Cấu trúc dữ liệu trên Cloud Firestore
-- `users/{userId}`: Hồ sơ riêng tư, Điểm Sống Xanh, `role` (`STUDENT`/`ADMIN`), `isLocked` — chỉ chủ tài khoản hoặc Admin được đọc, người dùng không được tự sửa điểm/quyền.
-- `publicProfiles/{userId}`: Hồ sơ công khai (tên hiển thị, lớp, ảnh đại diện, Điểm Sống Xanh; không chứa email/SĐT/Zalo).
-- `categories/{categoryId}`: 4 danh mục đồ dùng (`books`, `tech`, `dorm`, `study`), tự động seed khi Admin kết nối lần đầu.
-- `posts/{postId}`: Bài đăng cho tặng / trao đổi, danh sách `imageUrls` (HTTPS từ Storage), `hiddenBy`, `hiddenFromStatus`, `acceptedRequestId` (không lưu SĐT công khai).
-- `requests/{requestId}`: Yêu cầu nhận đồ với ID xác định `req_{postId}_{requesterUid}` (`PENDING`, `ACCEPTED`, `REJECTED`, `CANCELLED`).
-- `contactShares/{requestId}`: Thông tin liên hệ chỉ chia sẻ cho 2 bên khi yêu cầu được `ACCEPTED`.
-- `favorites/{userId}`: Danh sách `postIds` yêu thích cập nhật nguyên tử bằng `arrayUnion` / `arrayRemove`.
-- `green_point_transactions/{eventKey}`: Nhật ký chống cộng điểm trùng (`CREATE_POST_{postId}`, `ACCEPT_REQUEST_{postId}`).
+## Việc cần kiểm tra trong Firebase Console
+Mở [Firebase Console](https://console.firebase.google.com/project/campusshare-ute/overview), chọn đúng project `campusshare-ute`.
 
-## 2. Triển khai Rules & Indexes bằng Firebase CLI
-Dự án đã có sẵn `firebase.json`, `docs/firebase/firestore.rules`, `docs/firebase/firestore.indexes.json` và `docs/firebase/storage.rules`:
-```bash
-firebase deploy --only firestore:rules,firestore:indexes,storage
+1. **Authentication → Sign-in method**: bật Email/Password.
+2. **Authentication → Users**: sau khi sinh viên đăng ký, xác nhận tài khoản đã xuất hiện và emailVerified chuyển thành true sau khi bấm link Outlook.
+3. **Firestore Database**: xác nhận database mặc định đã được tạo; kiểm tra Rules và Indexes theo `firebase.json`.
+4. **Storage**: xác nhận bucket đúng như trên và Rules giới hạn đường dẫn theo UID.
+5. **Project settings → Your apps**: Android package phải đúng `com.example.baocaocuoiky`.
+
+Nếu không có quyền truy cập Console, nhờ nhóm trưởng cấp quyền phù hợp. Không dùng tài khoản hoặc mật khẩu Google/Firebase của người khác. Không gửi service-account JSON, private key, token hay mật khẩu vào Git/Zalo.
+
+## Quy trình sinh viên đăng ký
+1. Mở app → Đăng ký.
+2. Nhập họ tên, MSSV, email `@sv.ute.udn.vn`, số điện thoại, mật khẩu từ 6 ký tự và xác nhận.
+3. Mở Outlook bằng tài khoản email sinh viên; kiểm tra Inbox, Junk/Spam và Other.
+4. Mở email Firebase và bấm Verify email.
+5. Quay lại app, đăng nhập bằng email sinh viên và mật khẩu đã tạo trong CampusShare.
+6. Nếu email đã tồn tại, không đăng ký lặp; quay lại đăng nhập hoặc dùng chức năng quên mật khẩu.
+
+Mật khẩu CampusShare không phải mật khẩu Outlook. Không gửi mật khẩu thật trong ảnh minh chứng.
+
+## Build đúng backend
+Backend mặc định của nhánh Firebase là Firebase. Lệnh Windows:
+```powershell
+.\gradlew.bat -PcampusshareBackend=firebase :app:assembleDebug :app:testDebugUnitTest :app:lintDebug :app:bundleDebug
 ```
+APK: `app/build/outputs/apk/debug/app-debug.apk`
+AAB: `app/build/outputs/bundle/debug/app-debug.aab`
 
-## 2. Các bước kích hoạt đồng bộ nhiều thiết bị (3 phút)
-1. Truy cập [Firebase Console](https://console.firebase.google.com/) → **Create project** (`CampusShare-UTE`).
-2. Chọn **Add app → Android**, nhập đúng Android package name:
-   - `com.example.baocaocuoiky`
-3. Tải file `google-services.json` và chép vào đúng đường dẫn:
-   - `app/google-services.json`
-   *(File `app/build.gradle.kts` đã cấu hình tự động kích hoạt plugin `com.google.gms.google-services` ngay khi phát hiện `app/google-services.json`.)*
-4. Trên Firebase Console, bật 3 dịch vụ:
-   - **Authentication** → Sign-in method → bật **Email/Password**.
-   - **Firestore Database** → Create database (chọn khu vực `asia-southeast1`) → dán rules từ `docs/firebase/firestore.rules`.
-   - **Storage** → Get started → dán rules từ `docs/firebase/storage.rules`.
-5. Build lại ứng dụng (`.\gradlew.bat :app:assembleDebug`) và cài lên **2 điện thoại / 2 máy ảo**:
-   - Lần chạy đầu tiên, `FirebaseSyncManager` tự động nạp dữ liệu mẫu ban đầu lên Firestore nếu `categories` đang trống.
-   - Máy A đăng bài / duyệt yêu cầu → Máy B nhận cập nhật realtime ngay lập tức qua Firestore Snapshot Listener.
+Chỉ dùng `-PcampusshareBackend=local` để chạy bộ unit test local độc lập; không dùng APK local để chứng minh đồng bộ Internet.
 
-## 3. Chế độ chạy không cần `google-services.json`
-Nếu mở mã nguồn khi chưa chép `app/google-services.json`, ứng dụng vẫn build thành công và chạy mượt ở chế độ local fallback mà không bị crash.
+## Kiểm thử hai thiết bị
+- A đăng nhập tài khoản Quang, đăng một bài có ảnh.
+- B đăng nhập tài khoản sinh viên khác trên điện thoại khác và xác nhận bài A xuất hiện.
+- B gửi yêu cầu nhận bài; A xác nhận nhận được yêu cầu và chấp nhận.
+- B xác nhận trạng thái ACCEPTED và nội dung liên hệ chỉ hiện sau khi yêu cầu được chấp nhận.
+- Thử đăng xuất/đăng nhập lại; kiểm tra bài đăng vẫn tồn tại trên Firestore.
+- Ghi lại ảnh/video và mã commit APK đang chạy.
+
+## Rules deployment
+Rules trong repository phải được kiểm tra bằng Firebase Emulator trước khi triển khai. Lệnh deploy sẽ ghi đè rules hiện tại của project bằng nội dung trong repository; chỉ nhóm trưởng/chủ project có quyền mới nên thực hiện sau khi đối chiếu bản đang chạy:
+```powershell
+firebase deploy --project campusshare-ute --only firestore:rules,firestore:indexes,storage
+```
+Không bật test mode hoặc rules mở công khai.
