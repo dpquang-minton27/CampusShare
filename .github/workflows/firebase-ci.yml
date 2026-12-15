@@ -45,7 +45,32 @@ jobs:
           test -f app/google-services.json
           ./gradlew --no-daemon --stacktrace -PcampusshareBackend=firebase :app:assembleDebug :app:lintDebug :app:bundleDebug
       - name: Package clean source archive
-        run: git archive --format=zip --output=CampusShare_Nhom10_Final_Source.zip HEAD
+        shell: bash
+        run: |
+          python - <<'PY'
+          import pathlib
+          import subprocess
+          import zipfile
+
+          tracked = subprocess.check_output(["git", "ls-files", "-z"]).decode().split("\\0")
+          excluded_dirs = {".git", ".idea", ".gradle", "build", "node_modules", "submission", "submission-input"}
+          excluded_names = {"local.properties", "build.log", "build_err.log", "build_log.txt", "build_output.txt"}
+          excluded_suffixes = {".log", ".bak", ".tmp", ".iml", ".jks", ".keystore", ".apk", ".aab", ".pem", ".p12", ".pfx", ".key"}
+
+          with zipfile.ZipFile("CampusShare_Nhom10_Final_Source.zip", "w", zipfile.ZIP_DEFLATED) as archive:
+              for raw in tracked:
+                  if not raw:
+                      continue
+                  path = pathlib.PurePosixPath(raw)
+                  if any(part in excluded_dirs for part in path.parts):
+                      continue
+                  if path.name in excluded_names or path.suffix.lower() in excluded_suffixes:
+                      continue
+                  lowered = path.name.lower()
+                  if "service-account" in lowered or "private-key" in lowered:
+                      continue
+                  archive.write(raw, raw)
+          PY
       - name: Upload Firebase build outputs
         if: always()
         uses: actions/upload-artifact@v4
