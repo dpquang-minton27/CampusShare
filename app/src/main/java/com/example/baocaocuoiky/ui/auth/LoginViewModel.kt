@@ -101,10 +101,23 @@ class LoginViewModel(application: Application) : AndroidViewModel(application) {
             if (user != null) {
                 if (userRepository.isFirebaseAuthEnabled()
                     && !FirebaseAuthService.isCurrentEmailVerified()) {
-                    FirebaseAuthService.signOut()
-                    _loginResult.postValue(LoginResult.Error(
-                        "Email chưa được xác minh. Hãy mở liên kết trong hộp thư sinh viên rồi đăng nhập lại."
-                    ))
+
+                    FirebaseAuthService.sendEmailVerification { sent, error ->
+
+                        FirebaseAuthService.signOut()
+
+                        val message = if (sent) {
+                            "Email chưa được xác minh. " +
+                                    "Đã gửi liên kết xác minh đến ${email.trim()}. " +
+                                    "Vui lòng kiểm tra hộp thư và đăng nhập lại."
+                        } else {
+                            "Email chưa được xác minh và chưa gửi được thư. " +
+                                    "${error ?: "Vui lòng thử lại."}"
+                        }
+
+                        _loginResult.postValue(LoginResult.Error(message))
+                    }
+
                     return@loginWithFirebase
                 }
                 if (user.isLocked) {
