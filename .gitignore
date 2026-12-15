@@ -1,6 +1,7 @@
 *.iml
 .gradle
 /local.properties
+.idea/
 /.idea/caches
 /.idea/libraries
 /.idea/modules.xml
@@ -25,3 +26,4 @@ build*.txt
 /CampusShare_CS01-CS16_*.patch
 /.idea/appInsightsSettings.xml
 /app/google-services.json
+*.patch
