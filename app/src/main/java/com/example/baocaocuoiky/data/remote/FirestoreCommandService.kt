@@ -2,6 +2,7 @@ package com.example.baocaocuoiky.data.remote
 
 import android.util.Log
 import com.example.baocaocuoiky.data.model.Post
+import com.example.baocaocuoiky.data.model.User
 import com.example.baocaocuoiky.data.model.PostStatus
 import com.example.baocaocuoiky.data.model.PostType
 import com.example.baocaocuoiky.data.model.RequestStatus
@@ -259,11 +260,22 @@ object FirestoreCommandService {
             }
     }
 
+    /** Re-run after reconnect/relaunch so losing requests do not remain PENDING indefinitely. */
+    fun retryReconcileAcceptedPost(postId: String, winnerId: String, ownerUid: String,
+                                   onComplete: (Boolean) -> Unit) {
+        if (!validCaller(ownerUid)) {
+            onComplete(false)
+            return
+        }
+        reconcileOwnerRequests(FirebaseFirestore.getInstance(), postId, winnerId, ownerUid, onComplete)
+    }
+
     private fun reconcileOwnerRequests(
         db: FirebaseFirestore,
         postId: String,
         acceptedRequestId: String,
-        ownerUid: String
+        ownerUid: String,
+        onComplete: (Boolean) -> Unit = {}
     ) {
         db.collection("requests")
             .whereEqualTo("ownerId", ownerUid)
@@ -272,7 +284,10 @@ object FirestoreCommandService {
             .get()
             .addOnSuccessListener { snapshot ->
                 val losers = snapshot.documents.filter { it.id != acceptedRequestId }
-                if (losers.isEmpty()) return@addOnSuccessListener
+                if (losers.isEmpty()) {
+                    onComplete(true)
+                    return@addOnSuccessListener
+                }
                 val batch = db.batch()
                 val now = System.currentTimeMillis()
                 losers.forEach { doc ->
@@ -282,11 +297,144 @@ object FirestoreCommandService {
                         "updatedAt" to now
                     ))
                 }
-                batch.commit().addOnFailureListener {
-                    Log.w(TAG, "Hòa giải Request thất bại; cần cho phép thử lại", it)
-                }
+                batch.commit()
+                    .addOnSuccessListener { onComplete(true) }
+                    .addOnFailureListener {
+                        Log.w(TAG, "Hòa giải Request thất bại; sẽ thử lại", it)
+                        onComplete(false)
+                    }
             }
-            .addOnFailureListener { Log.w(TAG, "Không truy vấn được Request chờ", it) }
+            .addOnFailureListener {
+                Log.w(TAG, "Không truy vấn được Request chờ", it)
+                onComplete(false)
+            }
+    }
+
+
+    /** Server-confirmed content edit; never overwrite counters, winner or visibility fields. */
+    fun updatePostContent(post: Post, actingUid: String, onComplete: (Boolean, String?) -> Unit) {
+        if (!validCaller(actingUid) || post.ownerId != actingUid) {
+            onComplete(false, "Phiên không hợp lệ hoặc không phải chủ bài")
+            return
+        }
+        if (post.title.trim().length !in 3..150 || post.description.trim().length !in 5..3000 ||
+            post.conditionPercent !in 0..100 || post.imageUrls.size > 3 ||
+            post.imageUrls.any { !it.startsWith("https://", ignoreCase = true) } ||
+            (post.imageUrl.isNotBlank() && !post.imageUrl.startsWith("https://", ignoreCase = true))) {
+            onComplete(false, "Nội dung hoặc URL ảnh không hợp lệ")
+            return
+        }
+        val db = FirebaseFirestore.getInstance()
+        val ref = db.collection("posts").document(post.postId)
+        db.runTransaction { tx ->
+            val current = tx.get(ref)
+            check(current.exists() && current.getString("ownerId") == actingUid) {
+                "Bài đăng không tồn tại hoặc không thuộc tài khoản"
+            }
+            check(current.getString("postStatus") !in listOf(PostStatus.TAKEN, PostStatus.EXCHANGED)) {
+                "Bài đăng đã hoàn thành, không thể sửa"
+            }
+            tx.update(ref, mapOf(
+                "title" to post.title.trim(),
+                "description" to post.description.trim(),
+                "categoryId" to post.categoryId,
+                "categoryName" to post.categoryName,
+                "conditionPercent" to post.conditionPercent,
+                "pickupLocation" to post.pickupLocation.trim(),
+                "imageUrl" to post.imageUrl,
+                "imageUrls" to post.imageUrls,
+                "postType" to post.postType,
+                "exchangeNote" to post.exchangeNote,
+                "updatedAt" to System.currentTimeMillis()
+            ))
+            Unit
+        }.addOnSuccessListener { onComplete(true, null) }
+            .addOnFailureListener { onComplete(false, it.message ?: "Không cập nhật được bài đăng") }
+    }
+
+    /** Hiding/restoring is a state transition, not a full post replacement. */
+    fun setPostHidden(postId: String, actingUid: String, hide: Boolean,
+                      onComplete: (Boolean, String?) -> Unit) {
+        if (!validCaller(actingUid)) {
+            onComplete(false, "Phiên Firebase không hợp lệ")
+            return
+        }
+        val ref = FirebaseFirestore.getInstance().collection("posts").document(postId)
+        FirebaseFirestore.getInstance().runTransaction { tx ->
+            val doc = tx.get(ref)
+            check(doc.exists() && doc.getString("ownerId") == actingUid) { "Không phải chủ bài" }
+            val status = doc.getString("postStatus")
+            val now = System.currentTimeMillis()
+            if (hide) {
+                check(status in listOf(PostStatus.AVAILABLE, PostStatus.PENDING)) {
+                    "Chỉ ẩn bài đang hoạt động hoặc chờ duyệt"
+                }
+                tx.update(ref, mapOf("postStatus" to PostStatus.HIDDEN,
+                    "hiddenBy" to "OWNER", "hiddenFromStatus" to status, "updatedAt" to now))
+            } else {
+                check(status == PostStatus.HIDDEN && doc.getString("hiddenBy") == "OWNER") {
+                    "Không thể khôi phục bài đã bị Admin ẩn"
+                }
+                val restore = doc.getString("hiddenFromStatus")
+                check(restore in listOf(PostStatus.AVAILABLE, PostStatus.PENDING)) { "Trạng thái cũ không hợp lệ" }
+                tx.update(ref, mapOf("postStatus" to restore,
+                    "hiddenBy" to null, "hiddenFromStatus" to null, "updatedAt" to now))
+            }
+            Unit
+        }.addOnSuccessListener { onComplete(true, null) }
+            .addOnFailureListener { onComplete(false, it.message ?: "Không đổi được trạng thái bài") }
+    }
+
+    fun cancelRequestConfirmed(requestId: String, actingUid: String,
+                               onComplete: (Boolean, String?) -> Unit) {
+        if (!validCaller(actingUid)) {
+            onComplete(false, "Phiên Firebase không hợp lệ")
+            return
+        }
+        FirebaseFirestore.getInstance().collection("requests").document(requestId)
+            .update(mapOf("requestStatus" to RequestStatus.CANCELLED,
+                          "updatedAt" to System.currentTimeMillis()))
+            .addOnSuccessListener { onComplete(true, null) }
+            .addOnFailureListener { onComplete(false, it.message ?: "Không thể hủy yêu cầu") }
+    }
+
+    fun rejectRequestConfirmed(requestId: String, actingUid: String, reason: String,
+                               onComplete: (Boolean, String?) -> Unit) {
+        if (!validCaller(actingUid) || reason.trim().isBlank()) {
+            onComplete(false, "Phiên không hợp lệ hoặc thiếu lý do từ chối")
+            return
+        }
+        FirebaseFirestore.getInstance().collection("requests").document(requestId)
+            .update(mapOf("requestStatus" to RequestStatus.REJECTED,
+                          "rejectReason" to reason.trim().take(300),
+                          "updatedAt" to System.currentTimeMillis()))
+            .addOnSuccessListener { onComplete(true, null) }
+            .addOnFailureListener { onComplete(false, it.message ?: "Không thể từ chối yêu cầu") }
+    }
+
+    /** Update both private and public profile using one atomic write batch. */
+    fun updateProfileConfirmed(user: User, actingUid: String,
+                               onComplete: (Boolean, String?) -> Unit) {
+        if (!validCaller(actingUid) || user.userId != actingUid) {
+            onComplete(false, "Phiên không hợp lệ hoặc UID không khớp")
+            return
+        }
+        if (user.fullName.trim().length !in 2..80 || user.className.isBlank()) {
+            onComplete(false, "Dữ liệu hồ sơ không hợp lệ")
+            return
+        }
+        val db = FirebaseFirestore.getInstance()
+        val now = System.currentTimeMillis()
+        val batch = db.batch()
+        batch.update(db.collection("users").document(actingUid), mapOf(
+            "fullName" to user.fullName.trim(), "className" to user.className.trim(),
+            "phone" to user.phone.trim(), "zaloPhone" to user.zaloPhone.trim(),
+            "avatarUrl" to user.avatarUrl, "updatedAt" to now))
+        batch.update(db.collection("publicProfiles").document(actingUid), mapOf(
+            "fullName" to user.fullName.trim(), "className" to user.className.trim(),
+            "avatarUrl" to user.avatarUrl, "updatedAt" to now))
+        batch.commit().addOnSuccessListener { onComplete(true, null) }
+            .addOnFailureListener { onComplete(false, it.message ?: "Không lưu được hồ sơ") }
     }
 
     private fun postToMap(post: Post, now: Long): Map<String, Any?> = mapOf(

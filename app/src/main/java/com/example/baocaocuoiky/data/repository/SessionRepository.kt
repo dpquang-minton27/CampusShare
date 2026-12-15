@@ -10,6 +10,7 @@ import com.example.baocaocuoiky.data.model.User
 import com.example.baocaocuoiky.data.remote.FirebaseAuthService
 import com.example.baocaocuoiky.data.remote.FirebaseStorageService
 import com.example.baocaocuoiky.data.remote.FirebaseSyncManager
+import com.example.baocaocuoiky.data.remote.FirestoreCommandService
 sealed class SessionRestoreResult {
     data class Active(val user: User) : SessionRestoreResult()
     data class Locked(val userName: String) : SessionRestoreResult()
@@ -33,9 +34,6 @@ class SessionRepository(context: Context) {
 
             val cachedUser = AppDataStore.registeredAccounts
                 .firstOrNull { it.first.userId == uid }?.first
-                ?: SessionManager.getCurrentUser(appContext)
-                    ?.takeIf { it.userId == uid }
-                    ?.also { AppDataStore.cacheRemoteUser(it) }
                 ?: return SessionRestoreResult.None
 
             if (cachedUser.isLocked) {
@@ -168,6 +166,42 @@ class SessionRepository(context: Context) {
         return restored
     }
 
+
+    /** Only signal success after Firestore confirms both profile documents. */
+    fun updateProfileConfirmed(updated: User, pendingAvatarUri: Uri? = null,
+                               onComplete: (Boolean, String?) -> Unit) {
+        if (!FirebaseAuthService.isAvailable()) {
+            updateProfile(updated, pendingAvatarUri)
+            onComplete(true, null)
+            return
+        }
+        val uid = FirebaseAuthService.getCurrentUid()
+        if (uid == null || updated.userId != uid) {
+            onComplete(false, "Phiên Firebase không hợp lệ")
+            return
+        }
+        fun commit(user: User) {
+            FirestoreCommandService.updateProfileConfirmed(user, uid) { ok, error ->
+                if (ok) {
+                    AppDataStore.cacheRemoteUser(user)
+                    SessionManager.saveUser(appContext, user)
+                    ProfileLocalStore.saveProfile(appContext, user)
+                    if (pendingAvatarUri != null) {
+                        ProfileLocalStore.saveAvatar(appContext, uid, pendingAvatarUri)
+                    }
+                }
+                onComplete(ok, error)
+            }
+        }
+        if (pendingAvatarUri == null) {
+            commit(updated)
+        } else {
+            FirebaseStorageService.uploadAvatar(uid, pendingAvatarUri) { url ->
+                if (url.isNullOrBlank()) onComplete(false, "Không tải được avatar lên Storage")
+                else commit(updated.copy(avatarUrl = url))
+            }
+        }
+    }
 
     fun updateProfile(updated: User, pendingAvatarUri: Uri? = null) {
         AppDataStore.updateUser(updated)

@@ -94,6 +94,9 @@ class EditProfileActivity : AppCompatActivity() {
                         }
                     }
                 }
+                is UpdateProfileResult.Failure -> {
+                    Toast.makeText(this, result.message, Toast.LENGTH_LONG).show()
+                }
                 is UpdateProfileResult.SessionExpired -> {
                     Toast.makeText(this, result.message, Toast.LENGTH_LONG).show()
                     finish()

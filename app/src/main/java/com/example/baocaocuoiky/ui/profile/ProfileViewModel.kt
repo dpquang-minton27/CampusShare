@@ -18,6 +18,9 @@ class ProfileViewModel(application: Application) : AndroidViewModel(application)
     private val _avatarUri = MutableLiveData<Uri?>()
     val avatarUri: LiveData<Uri?> = _avatarUri
 
+    private val _avatarError = MutableLiveData<String?>()
+    val avatarError: LiveData<String?> = _avatarError
+
     val syncVersion: LiveData<Long> = sessionRepository.syncVersion
 
     fun loadCurrentUser() {
@@ -34,8 +37,14 @@ class ProfileViewModel(application: Application) : AndroidViewModel(application)
         if (!sessionRepository.grantAvatarRead(uri)) {
             return false
         }
-        sessionRepository.updateProfile(user, pendingAvatarUri = uri)
-        _avatarUri.value = uri
+        sessionRepository.updateProfileConfirmed(user, pendingAvatarUri = uri) { ok, error ->
+            if (ok) {
+                _avatarUri.postValue(uri)
+                _currentUser.postValue(user)
+            } else {
+                _avatarError.postValue(error ?: "Không cập nhật được ảnh đại diện")
+            }
+        }
         return true
     }
 

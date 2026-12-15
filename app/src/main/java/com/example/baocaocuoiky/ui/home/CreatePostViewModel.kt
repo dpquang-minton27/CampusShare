@@ -131,11 +131,14 @@ class CreatePostViewModel(application: Application) : AndroidViewModel(applicati
                     postType = postType,
                     exchangeNote = exchangeNote.trim()
                 )
-                val saved = postRepository.updatePost(updated, actingUserId = currentUser.userId)
-                if (saved) {
-                    _createResult.postValue(CreatePostResult.Success(currentUser.greenPoints))
-                } else {
-                    _createResult.postValue(CreatePostResult.Error("Bạn không có quyền chỉnh sửa bài đăng này."))
+                postRepository.updatePostConfirmed(updated, currentUser.userId) { saved, error ->
+                    if (saved) {
+                        _createResult.postValue(CreatePostResult.Success(currentUser.greenPoints))
+                    } else {
+                        _createResult.postValue(CreatePostResult.Error(
+                            error ?: "Không thể cập nhật bài đăng trên Firestore."
+                        ))
+                    }
                 }
             }
         }

@@ -53,6 +53,8 @@ class PostRepository {
     }
 
     fun updatePost(post: Post, actingUserId: String): Boolean {
+        // Legacy method is for mock mode only. Do not claim a Firebase write succeeded.
+        if (FirebaseAuthService.isAvailable()) return false
         if (actingUserId.isBlank() || AppDataStore.isUserLocked(actingUserId)) return false
         val index = AppDataStore.posts.indexOfFirst { it.postId == post.postId }
         if (index == -1) return false
@@ -83,6 +85,26 @@ class PostRepository {
         return true
     }
 
+    fun updatePostConfirmed(post: Post, actingUserId: String,
+                            onComplete: (Boolean, String?) -> Unit) {
+        if (FirebaseAuthService.isAvailable()) {
+            FirestoreCommandService.updatePostContent(post, actingUserId, onComplete)
+        } else {
+            val ok = updatePost(post, actingUserId)
+            onComplete(ok, if (ok) null else "Không thể cập nhật bài demo")
+        }
+    }
+
+    fun setPostHiddenConfirmed(postId: String, actingUserId: String, hide: Boolean,
+                               onComplete: (Boolean, String?) -> Unit) {
+        if (FirebaseAuthService.isAvailable()) {
+            FirestoreCommandService.setPostHidden(postId, actingUserId, hide, onComplete)
+        } else {
+            val ok = if (hide) hidePost(postId, actingUserId) else restorePost(postId, actingUserId)
+            onComplete(ok, if (ok) null else "Không thể thay đổi trạng thái bài")
+        }
+    }
+
     fun uploadPostImages(
         ownerUid: String,
         postId: String,
@@ -99,10 +121,12 @@ class PostRepository {
     }
 
     fun hidePost(postId: String, actingUserId: String): Boolean {
+        if (FirebaseAuthService.isAvailable()) return false
         return AppDataStore.hidePostByOwner(postId, actingUserId)
     }
 
     fun restorePost(postId: String, actingUserId: String): Boolean {
+        if (FirebaseAuthService.isAvailable()) return false
         return AppDataStore.restorePostByOwner(postId, actingUserId)
     }
 

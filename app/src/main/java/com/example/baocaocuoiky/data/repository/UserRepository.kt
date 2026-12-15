@@ -124,18 +124,20 @@ class UserRepository {
 
                     if (!created) {
                         // Rollback tài khoản Auth nếu tạo hồ sơ Firestore thất bại để tránh tài khoản mồ côi
-                        FirebaseAuthService.deleteCurrentUser {
+                        FirebaseAuthService.deleteCurrentUser { removed ->
                             FirebaseAuthService.signOut()
-                            onComplete(
-                                false,
-                                "Không thể lưu hồ sơ Firestore. ${error.orEmpty()}"
-                            )
+                            onComplete(false,
+                                if (removed) "Không thể lưu hồ sơ Firestore. ${error.orEmpty()}"
+                                else "Không lưu được hồ sơ và không hoàn tác được tài khoản Auth. " +
+                                     "Liên hệ quản trị để xử lý tài khoản mồ côi. ${error.orEmpty()}")
                         }
                     } else {
                         // FB-08: Gửi email xác minh tài khoản sinh viên trước khi đăng xuất
-                        FirebaseAuthService.sendEmailVerification { _, _ ->
+                        FirebaseAuthService.sendEmailVerification { sent, error ->
                             FirebaseAuthService.signOut()
-                            onComplete(true, null)
+                            onComplete(sent,
+                                if (sent) null else "Tài khoản đã tạo, nhưng chưa gửi được email xác minh. " +
+                                    "Liên hệ quản trị hoặc thử gửi lại. ${error.orEmpty()}")
                         }
                     }
                 }

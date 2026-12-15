@@ -12,6 +12,7 @@ sealed class UpdateProfileResult {
     object Success : UpdateProfileResult()
     data class ValidationError(val field: String, val message: String) : UpdateProfileResult()
     data class SessionExpired(val message: String) : UpdateProfileResult()
+    data class Failure(val message: String) : UpdateProfileResult()
 }
 
 class EditProfileViewModel(application: Application) : AndroidViewModel(application) {
@@ -94,8 +95,15 @@ class EditProfileViewModel(application: Application) : AndroidViewModel(applicat
             zaloPhone = trimmedContact
         )
 
-        sessionRepository.updateProfile(updated, pendingAvatarUri)
-        _currentUser.value = updated
-        _updateResult.value = UpdateProfileResult.Success
+        sessionRepository.updateProfileConfirmed(updated, pendingAvatarUri) { ok, error ->
+            if (ok) {
+                _currentUser.postValue(updated)
+                pendingAvatarUri = null
+                _updateResult.postValue(UpdateProfileResult.Success)
+            } else {
+                _updateResult.postValue(UpdateProfileResult.Failure(
+                    error ?: "Không lưu được hồ sơ trên Firebase"))
+            }
+        }
     }
 }

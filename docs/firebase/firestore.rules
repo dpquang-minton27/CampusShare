@@ -73,8 +73,16 @@ service cloud.firestore {
         && getAfter(reqPath(rid)).data.requesterId == request.auth.uid
         && getAfter(reqPath(rid)).data.requestStatus == 'PENDING';
     }
+    function validPostContent(data) {
+      return data.title is string && data.title.size() >= 3 && data.title.size() <= 150
+        && data.description is string && data.description.size() >= 5 && data.description.size() <= 3000
+        && data.conditionPercent is int && data.conditionPercent >= 0 && data.conditionPercent <= 100
+        && data.pickupLocation is string && data.pickupLocation.size() >= 1
+        && data.postType in ['GIVE_AWAY', 'EXCHANGE']
+        && data.imageUrls is list && data.imageUrls.size() <= 3;
+    }
     function ownerContentEdit() {
-      return changesOnly([
+      return validPostContent(request.resource.data) && changesOnly([
         'title', 'description', 'categoryId', 'categoryName',
         'conditionPercent', 'pickupLocation', 'imageUrl', 'imageUrls',
         'postType', 'exchangeNote', 'updatedAt'
@@ -166,7 +174,8 @@ service cloud.firestore {
         && request.resource.data.acceptedRequestId == null
         && !('ownerPhone' in request.resource.data)
         && request.resource.data.imageUrls is list
-        && request.resource.data.imageUrls.size() <= 3;
+        && request.resource.data.imageUrls.size() <= 3
+        && validPostContent(request.resource.data);
       allow update: if admin() || (
         active()
         && resource.data.ownerId == request.auth.uid
@@ -249,7 +258,13 @@ service cloud.firestore {
     }
 
     match /favorites/{uid} {
-      allow read, write: if active() && uid == request.auth.uid;
+      allow read: if active() && uid == request.auth.uid;
+      allow create, update: if active() && uid == request.auth.uid
+        && request.resource.data.userId == uid
+        && request.resource.data.postIds is list
+        && request.resource.data.postIds.size() <= 500
+        && request.resource.data.keys().hasOnly(['userId', 'postIds', 'updatedAt']);
+      allow delete: if active() && uid == request.auth.uid;
     }
 
     match /green_point_transactions/{eventId} {

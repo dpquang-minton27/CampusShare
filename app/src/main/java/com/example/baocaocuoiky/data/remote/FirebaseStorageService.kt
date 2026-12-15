@@ -17,8 +17,7 @@ object FirebaseStorageService {
 
     fun isRemoteUrl(uriStr: String): Boolean {
         val trimmed = uriStr.trim()
-        return trimmed.startsWith("http://", ignoreCase = true) ||
-            trimmed.startsWith("https://", ignoreCase = true)
+        return trimmed.startsWith("https://", ignoreCase = true)
     }
 
     fun uploadPostImages(
@@ -29,6 +28,10 @@ object FirebaseStorageService {
     ) {
         if (!FirebaseSyncManager.isFirebaseActive || rawUris.isEmpty()) {
             onComplete(rawUris, null)
+            return
+        }
+        if (rawUris.size > 3) {
+            onComplete(emptyList(), "Mỗi bài đăng chỉ được chọn tối đa 3 ảnh")
             return
         }
         val activeUid = FirebaseAuthService.getCurrentUid()
@@ -76,7 +79,7 @@ object FirebaseStorageService {
                 return@forEachIndexed
             }
             val parsedUri = runCatching { Uri.parse(uriStr) }.getOrNull()
-            if (parsedUri == null) {
+            if (parsedUri == null || parsedUri.scheme !in listOf("content", "file")) {
                 synchronized(this) {
                     failedCount += 1
                     if (firstError == null) firstError = "URI ảnh không hợp lệ"
@@ -84,7 +87,9 @@ object FirebaseStorageService {
                 markDone()
                 return@forEachIndexed
             }
-            val ref = storage.reference.child("posts/$activeUid/$postId/img_$index.jpg")
+            // Never overwrite a previously committed image before the Post update succeeds.
+            val token = java.util.UUID.randomUUID().toString().replace("-", "")
+            val ref = storage.reference.child("posts/$activeUid/$postId/img_${token}_$index.jpg")
             ref.putFile(parsedUri)
                 .continueWithTask { task ->
                     if (!task.isSuccessful) {
@@ -118,7 +123,8 @@ object FirebaseStorageService {
             return
         }
         try {
-            val ref = FirebaseStorage.getInstance().reference.child("avatars/$activeUid/avatar.jpg")
+            val token = java.util.UUID.randomUUID().toString().replace("-", "")
+            val ref = FirebaseStorage.getInstance().reference.child("avatars/$activeUid/avatar_$token.jpg")
             ref.putFile(avatarUri)
                 .continueWithTask { task ->
                     if (!task.isSuccessful) {

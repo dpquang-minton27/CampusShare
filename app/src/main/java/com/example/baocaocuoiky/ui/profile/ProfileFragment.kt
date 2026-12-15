@@ -88,6 +88,11 @@ class ProfileFragment : Fragment() {
         viewModel.avatarUri.observe(viewLifecycleOwner) { uri ->
             renderAvatar(uri)
         }
+        viewModel.avatarError.observe(viewLifecycleOwner) { error ->
+            if (!error.isNullOrBlank()) {
+                Toast.makeText(requireContext(), error, Toast.LENGTH_LONG).show()
+            }
+        }
         viewModel.syncVersion.observe(viewLifecycleOwner) {
             viewModel.loadCurrentUser()
         }

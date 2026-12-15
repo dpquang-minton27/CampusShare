@@ -139,18 +139,17 @@ object FirebaseAuthService {
             }
     }
 
-    fun deleteCurrentUser(onComplete: () -> Unit = {}) {
+    fun deleteCurrentUser(onComplete: (Boolean) -> Unit = {}) {
         if (!isAvailable()) {
-            onComplete()
+            onComplete(false)
             return
         }
         val user = FirebaseAuth.getInstance().currentUser
         if (user == null) {
-            onComplete()
+            onComplete(false)
             return
         }
-        user.delete()
-            .addOnCompleteListener { onComplete() }
+        user.delete().addOnCompleteListener { onComplete(it.isSuccessful) }
     }
 
     fun signOut() {

@@ -263,12 +263,12 @@ class PostDetailActivity : AppCompatActivity() {
                         binding.btnSecondaryAction.visibility = View.VISIBLE
                         binding.btnSecondaryAction.text = "H\u1ee7y y\u00eau c\u1ea7u"
                         binding.btnSecondaryAction.setOnClickListener {
-                            val ok = viewModel.cancelRequest(post.postId, myRequest.requestId)
-                            Toast.makeText(
-                                this,
-                                if (ok) "\u0110\u00e3 h\u1ee7y y\u00eau c\u1ea7u!" else "Kh\u00f4ng th\u1ec3 h\u1ee7y y\u00eau c\u1ea7u",
-                                Toast.LENGTH_SHORT
-                            ).show()
+                            viewModel.cancelRequestConfirmed(post.postId, myRequest.requestId) { ok, error ->
+                                Toast.makeText(this,
+                                    if (ok) "Đã hủy yêu cầu!" else (error ?: "Không thể hủy yêu cầu"),
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
                         }
                         binding.btnPrimaryAction.isEnabled = false
                         binding.btnPrimaryAction.text = "\u0110ANG CH\u1ecc DUY\u1ec6T"

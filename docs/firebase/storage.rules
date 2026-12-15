@@ -1,31 +1,30 @@
 rules_version = '2';
 service firebase.storage {
   match /b/{bucket}/o {
+    function activeAccount(uid) {
+      return request.auth != null
+        && request.auth.uid == uid
+        && request.auth.token.email_verified == true
+        && firestore.exists(/databases/(default)/documents/users/$(uid))
+        && firestore.get(/databases/(default)/documents/users/$(uid)).data.isLocked == false;
+    }
     // Upload ảnh của chính mình; mỗi ảnh tối đa 5 MB, tối đa 3 tên ảnh cố định.
     match /posts/{ownerUid}/{postId}/{fileName} {
-      allow read: if request.auth != null && request.auth.token.email_verified == true;
-      allow create, update: if request.auth != null
-        && request.auth.uid == ownerUid
-        && request.auth.token.email_verified == true
-        && fileName.matches('img_[012][.]jpg')
+      allow read: if request.auth != null && activeAccount(request.auth.uid);
+      allow create, update: if activeAccount(ownerUid)
+        && fileName.matches('img_[A-Za-z0-9_-]+[.]jpg')
         && request.resource.size <= 5 * 1024 * 1024
         && request.resource.contentType.matches('image/(jpeg|png|webp)');
-      allow delete: if request.auth != null
-        && request.auth.uid == ownerUid
-        && request.auth.token.email_verified == true;
+      allow delete: if activeAccount(ownerUid);
     }
 
     match /avatars/{userId}/{fileName} {
-      allow read: if request.auth != null && request.auth.token.email_verified == true;
-      allow create, update: if request.auth != null
-        && request.auth.uid == userId
-        && request.auth.token.email_verified == true
-        && fileName == 'avatar.jpg'
+      allow read: if request.auth != null && activeAccount(request.auth.uid);
+      allow create, update: if activeAccount(userId)
+        && fileName.matches('avatar_[A-Za-z0-9_-]+[.]jpg')
         && request.resource.size <= 3 * 1024 * 1024
         && request.resource.contentType.matches('image/(jpeg|png|webp)');
-      allow delete: if request.auth != null
-        && request.auth.uid == userId
-        && request.auth.token.email_verified == true;
+      allow delete: if activeAccount(userId);
     }
   }
 }

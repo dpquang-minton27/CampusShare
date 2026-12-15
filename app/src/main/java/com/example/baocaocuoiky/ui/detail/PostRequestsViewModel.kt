@@ -83,14 +83,10 @@ class PostRequestsViewModel(application: Application) : AndroidViewModel(applica
             )
             return
         }
-        val ok = requestRepository.rejectRequest(requestId, reason, actingUserId = uid)
-        _post.value?.let { currentPost ->
-            _requests.value = buildRows(currentPost.postId)
-        }
-        _actionResult.value = if (ok) {
-            PostRequestActionResult.RejectSuccess
-        } else {
-            PostRequestActionResult.Failure("Không thể từ chối yêu cầu này.")
+        requestRepository.rejectRequestConfirmed(requestId, reason, uid) { ok, error ->
+            _actionResult.postValue(if (ok) PostRequestActionResult.RejectSuccess
+                else PostRequestActionResult.Failure(error ?: "Không thể từ chối yêu cầu này."))
+            // The existing syncVersion observer reloads rows after the remote commit.
         }
     }
 

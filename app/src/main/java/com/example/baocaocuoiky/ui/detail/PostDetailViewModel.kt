@@ -93,6 +93,19 @@ class PostDetailViewModel(application: Application) : AndroidViewModel(applicati
         return requestRepository.getAuthorizedContact(requestId, actingUserId = currentUser.userId)
     }
 
+    fun cancelRequestConfirmed(postId: String, requestId: String,
+                               onComplete: (Boolean, String?) -> Unit) {
+        val uid = sessionRepository.getCurrentUser()?.userId
+        if (uid == null) {
+            onComplete(false, "Vui lòng đăng nhập lại")
+            return
+        }
+        requestRepository.cancelRequestConfirmed(requestId, uid) { ok, error ->
+            if (ok) loadPost(postId)
+            onComplete(ok, error)
+        }
+    }
+
     fun cancelRequest(postId: String, requestId: String): Boolean {
         val currentUser = sessionRepository.getCurrentUser() ?: return false
         val cancelled = requestRepository.cancelRequest(requestId, actingUserId = currentUser.userId)

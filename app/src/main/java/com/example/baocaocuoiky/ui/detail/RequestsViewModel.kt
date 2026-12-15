@@ -73,13 +73,11 @@ class RequestsViewModel(application: Application) : AndroidViewModel(application
             _actionResult.value = RequestActionResult.Failure("Vui lòng đăng nhập lại.")
             return
         }
-        val ok = requestRepository.rejectRequest(requestId, reason, actingUserId = uid)
-        _actionResult.value = if (ok) {
-            RequestActionResult.RejectSuccess
-        } else {
-            RequestActionResult.Failure("Không thể từ chối yêu cầu này.")
+        requestRepository.rejectRequestConfirmed(requestId, reason, uid) { ok, error ->
+            _actionResult.postValue(if (ok) RequestActionResult.RejectSuccess
+                else RequestActionResult.Failure(error ?: "Không thể từ chối yêu cầu này."))
+            // Realtime listener will refresh the list after commit.
         }
-        loadRequests(isReceivedTab = true)
     }
 
     fun cancelRequest(requestId: String) {
@@ -88,13 +86,10 @@ class RequestsViewModel(application: Application) : AndroidViewModel(application
             _actionResult.value = RequestActionResult.Failure("Vui lòng đăng nhập lại.")
             return
         }
-        val ok = requestRepository.cancelRequest(requestId, actingUserId = uid)
-        _actionResult.value = if (ok) {
-            RequestActionResult.CancelSuccess
-        } else {
-            RequestActionResult.Failure("Không thể hủy yêu cầu này.")
+        requestRepository.cancelRequestConfirmed(requestId, uid) { ok, error ->
+            _actionResult.postValue(if (ok) RequestActionResult.CancelSuccess
+                else RequestActionResult.Failure(error ?: "Không thể hủy yêu cầu này."))
         }
-        loadRequests(isReceivedTab = false)
     }
 
     fun getAuthorizedContact(requestId: String): ContactInfo? {

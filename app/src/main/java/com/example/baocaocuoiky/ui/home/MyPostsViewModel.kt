@@ -72,6 +72,19 @@ class MyPostsViewModel(application: Application) : AndroidViewModel(application)
         return deleted
     }
 
+    fun setHiddenConfirmed(postId: String, hide: Boolean,
+                           onComplete: (Boolean, String?) -> Unit) {
+        val uid = sessionRepository.getCurrentUser()?.userId
+        if (uid == null) {
+            onComplete(false, "Vui lòng đăng nhập lại")
+            return
+        }
+        postRepository.setPostHiddenConfirmed(postId, uid, hide) { ok, error ->
+            if (ok) loadMyPosts()
+            onComplete(ok, error)
+        }
+    }
+
     fun hidePost(postId: String): Boolean {
         val userId = sessionRepository.getCurrentUser()?.userId ?: return false
         val hidden = postRepository.hidePost(postId, actingUserId = userId)

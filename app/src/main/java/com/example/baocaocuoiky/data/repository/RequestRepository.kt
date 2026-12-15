@@ -59,13 +59,35 @@ class RequestRepository {
     }
     
     fun cancelRequest(requestId: String, actingUserId: String): Boolean {
+        if (FirebaseAuthService.isAvailable()) return false
         return AppDataStore.cancelRequest(requestId, actingUserId)
     }
     
     fun rejectRequest(requestId: String, reason: String, actingUserId: String): Boolean {
+        if (FirebaseAuthService.isAvailable()) return false
         return AppDataStore.rejectRequest(requestId, reason, actingUserId)
     }
     
+    fun cancelRequestConfirmed(requestId: String, actingUserId: String,
+                               onComplete: (Boolean, String?) -> Unit) {
+        if (FirebaseAuthService.isAvailable()) {
+            FirestoreCommandService.cancelRequestConfirmed(requestId, actingUserId, onComplete)
+        } else {
+            val ok = cancelRequest(requestId, actingUserId)
+            onComplete(ok, if (ok) null else "Không hủy được yêu cầu demo")
+        }
+    }
+
+    fun rejectRequestConfirmed(requestId: String, reason: String, actingUserId: String,
+                               onComplete: (Boolean, String?) -> Unit) {
+        if (FirebaseAuthService.isAvailable()) {
+            FirestoreCommandService.rejectRequestConfirmed(requestId, actingUserId, reason, onComplete)
+        } else {
+            val ok = rejectRequest(requestId, reason, actingUserId)
+            onComplete(ok, if (ok) null else "Không từ chối được yêu cầu demo")
+        }
+    }
+
     fun acceptRequest(postId: String, requestId: String, actingUserId: String): Boolean {
         return AppDataStore.acceptRequest(postId, requestId, actingUserId)
     }

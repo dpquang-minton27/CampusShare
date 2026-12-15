@@ -66,7 +66,7 @@ test('FireStore Rules: deny abuse and accept valid three-step workflow', async (
         postStatus:'AVAILABLE',postType:'GIVE_AWAY',requestCount:0,
         acceptedRequestId:null,hiddenBy:null,hiddenFromStatus:null,
         imageUrl:'',imageUrls:[],createdAt:now,updatedAt:now,
-        categoryId:'books',categoryName:'Sách',title:'Test post',description:'Sách',
+        categoryId:'books',categoryName:'Sách',title:'Test post',description:'Sách tham khảo',
         pickupLocation:'Trường',conditionPercent:90,exchangeNote:''
       });
       tx.update(uRef,{greenPoints:points,lastRewardEventId:'CREATE_POST_p_test',updatedAt:now});

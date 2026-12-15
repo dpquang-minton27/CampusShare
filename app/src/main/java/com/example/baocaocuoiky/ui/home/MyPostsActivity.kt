@@ -125,18 +125,12 @@ class MyPostsActivity : AppCompatActivity() {
     }
 
     private fun handleToggleHidePost(post: Post) {
-        if (post.postStatus == com.example.baocaocuoiky.data.model.PostStatus.HIDDEN) {
-            if (viewModel.restorePost(post.postId)) {
-                Toast.makeText(this, "Đã hiển thị lại bài đăng!", Toast.LENGTH_SHORT).show()
-            } else {
-                Toast.makeText(this, "Bài đăng bị Quản trị viên ẩn, không thể tự mở lại.", Toast.LENGTH_SHORT).show()
-            }
-        } else {
-            if (viewModel.hidePost(post.postId)) {
-                Toast.makeText(this, "Đã ẩn bài đăng khỏi trang chủ.", Toast.LENGTH_SHORT).show()
-            } else {
-                Toast.makeText(this, "Không thể ẩn bài đăng ở trạng thái này.", Toast.LENGTH_SHORT).show()
-            }
+        val hide = post.postStatus != com.example.baocaocuoiky.data.model.PostStatus.HIDDEN
+        viewModel.setHiddenConfirmed(post.postId, hide) { ok, error ->
+            Toast.makeText(this,
+                if (ok) (if (hide) "Đã ẩn bài đăng" else "Đã khôi phục bài đăng")
+                else (error ?: "Không thể đổi trạng thái bài đăng"),
+                Toast.LENGTH_SHORT).show()
         }
     }
 

@@ -59,6 +59,8 @@ object FirebaseSyncManager {
     private var sentRequestsCache: List<ExchangeRequest> = emptyList()
     private var ownedContactsCache: Map<String, Map<String, String>> = emptyMap()
     private var receivedContactsCache: Map<String, Map<String, String>> = emptyMap()
+    private val reconciliationInFlight = mutableSetOf<String>()
+    private val reconciliationDone = mutableSetOf<String>()
 
     private val _syncVersion = MutableLiveData(0L)
     val syncVersion: LiveData<Long> = _syncVersion
@@ -155,6 +157,8 @@ object FirebaseSyncManager {
         ownedContactsCache = emptyMap()
         receivedContactsCache = emptyMap()
         activeListenersForAdmin = null
+        reconciliationInFlight.clear()
+        reconciliationDone.clear()
     }
     private fun bumpSyncVersion() {
         val next = (_syncVersion.value ?: 0L) + 1L
@@ -549,6 +553,25 @@ object FirebaseSyncManager {
             .sortedByDescending { it.createdAt }
         AppDataStore.replacePostsFromRemote(merged)
         bumpSyncVersion()
+        // Resume non-atomic loser reconciliation after app restart or reconnect.
+        val uid = FirebaseAuthService.getCurrentUid()
+        if (uid != null) {
+            merged.filter {
+                it.ownerId == uid && it.postStatus in listOf(PostStatus.TAKEN, PostStatus.EXCHANGED)
+                    && !it.acceptedRequestId.isNullOrBlank()
+            }.forEach { post ->
+                val key = post.postId
+                if (key !in reconciliationInFlight && key !in reconciliationDone) {
+                    reconciliationInFlight.add(key)
+                    FirestoreCommandService.retryReconcileAcceptedPost(
+                        key, requireNotNull(post.acceptedRequestId), uid
+                    ) { ok ->
+                        reconciliationInFlight.remove(key)
+                        if (ok) reconciliationDone.add(key)
+                    }
+                }
+            }
+        }
     }
 
     private fun publishMergedContacts() {

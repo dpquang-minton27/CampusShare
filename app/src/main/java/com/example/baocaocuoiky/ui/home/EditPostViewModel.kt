@@ -123,11 +123,20 @@ class EditPostViewModel(application: Application) : AndroidViewModel(application
             imageUrls = updatedImages
         )
 
-        val success = postRepository.updatePost(updatedPost, actingUserId = uid)
-        _saveResult.value = if (success) {
-            EditPostSaveResult.Success
-        } else {
-            EditPostSaveResult.Failure("Lỗi khi cập nhật bài đăng")
+        // Storage upload must finish before Firestore receives the new image URLs.
+        postRepository.uploadPostImages(uid, postId, updatedImages) { urls, uploadError ->
+            if (uploadError != null) {
+                _saveResult.postValue(EditPostSaveResult.Failure(uploadError))
+                return@uploadPostImages
+            }
+            val finalPost = updatedPost.copy(
+                imageUrls = urls,
+                imageUrl = urls.firstOrNull().orEmpty()
+            )
+            postRepository.updatePostConfirmed(finalPost, uid) { success, error ->
+                _saveResult.postValue(if (success) EditPostSaveResult.Success
+                    else EditPostSaveResult.Failure(error ?: "Không lưu được bài đăng"))
+            }
         }
     }
 }
