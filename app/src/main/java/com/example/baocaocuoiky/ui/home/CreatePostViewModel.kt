@@ -73,7 +73,7 @@ class CreatePostViewModel(application: Application) : AndroidViewModel(applicati
         val finalImages = imageUrls.take(3).ifEmpty {
             listOf("https://images.unsplash.com/photo-1516979187457-637abb4f9353?w=600")
         }
-        val targetPostId = editingPostId ?: "p_${UUID.randomUUID().toString().take(6)}"
+        val targetPostId = editingPostId ?: "p_${UUID.randomUUID()}"
 
         // Nếu Firebase Storage đang hoạt động, tải ảnh lên Cloud Storage trước; không lưu URI local nếu upload lỗi
         postRepository.uploadPostImages(currentUser.userId, targetPostId, finalImages) { uploadedImages, uploadError ->
@@ -101,12 +101,17 @@ class CreatePostViewModel(application: Application) : AndroidViewModel(applicati
                     postStatus = PostStatus.AVAILABLE,
                     exchangeNote = exchangeNote.trim()
                 )
-                val newPoints = postRepository.createPostAndAwardPoints(newPost, currentUser.userId)
-                if (newPoints != null) {
-                    sessionRepository.syncCurrentUserFromStore()
-                    _createResult.postValue(CreatePostResult.Success(newPoints))
-                } else {
-                    _createResult.postValue(CreatePostResult.Error("Không thể đăng tin. Vui lòng đăng nhập lại."))
+                postRepository.createPostAndAwardPointsConfirmed(
+                    newPost,
+                    currentUser.userId
+                ) { newPoints, error ->
+                    if (newPoints != null) {
+                        _createResult.postValue(CreatePostResult.Success(newPoints))
+                    } else {
+                        _createResult.postValue(CreatePostResult.Error(
+                            error ?: "Không thể tạo bài trên Firestore. Vui lòng thử lại."
+                        ))
+                    }
                 }
             } else {
                 val existing = postRepository.getPostById(editingPostId)

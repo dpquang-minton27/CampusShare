@@ -6,6 +6,8 @@ import com.example.baocaocuoiky.data.model.Post
 import com.example.baocaocuoiky.data.model.PostStatus
 import com.example.baocaocuoiky.data.remote.FirebaseStorageService
 import com.example.baocaocuoiky.data.remote.FirebaseSyncManager
+import com.example.baocaocuoiky.data.remote.FirestoreCommandService
+import com.example.baocaocuoiky.data.remote.FirebaseAuthService
 
 class PostRepository {
 
@@ -34,6 +36,20 @@ class PostRepository {
 
     fun createPostAndAwardPoints(post: Post, actingUserId: String): Int? {
         return AppDataStore.createPostAndAwardPoints(post, actingUserId)
+    }
+
+    /** Khi chạy Firebase, chờ máy chủ commit rồi mới báo thành công. */
+    fun createPostAndAwardPointsConfirmed(
+        post: Post,
+        actingUserId: String,
+        onComplete: (Int?, String?) -> Unit
+    ) {
+        if (FirebaseAuthService.isAvailable()) {
+            FirestoreCommandService.createPostAndAward(post, actingUserId, onComplete)
+        } else {
+            val points = createPostAndAwardPoints(post, actingUserId)
+            onComplete(points, if (points == null) "Không tạo được bài demo" else null)
+        }
     }
 
     fun updatePost(post: Post, actingUserId: String): Boolean {
@@ -77,6 +93,8 @@ class PostRepository {
     }
 
     fun deletePost(postId: String, actingUserId: String): Boolean {
+        // Chưa có workflow xóa cascade an toàn trong Firebase: chỉ dùng Ẩn bài.
+        if (FirebaseAuthService.isAvailable()) return false
         return AppDataStore.deletePostByOwner(postId, actingUserId)
     }
 
@@ -122,6 +140,7 @@ class PostRepository {
     }
 
     fun adminDeletePost(postId: String, actingAdminId: String): Boolean {
+        if (FirebaseAuthService.isAvailable()) return false
         return AppDataStore.adminDeletePost(postId, actingAdminId)
     }
     

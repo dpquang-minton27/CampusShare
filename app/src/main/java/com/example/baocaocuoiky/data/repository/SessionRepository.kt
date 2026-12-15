@@ -26,6 +26,7 @@ class SessionRepository(context: Context) {
     fun restoreSession(): SessionRestoreResult {
 
         if (FirebaseAuthService.isAvailable()) {
+            if (!FirebaseAuthService.isCurrentEmailVerified()) return SessionRestoreResult.None
 
             val uid = FirebaseAuthService.getCurrentUid()
                 ?: return SessionRestoreResult.None
@@ -74,6 +75,11 @@ class SessionRepository(context: Context) {
         if (uid == null) {
             SessionManager.clearSession(appContext)
 
+            onResult(SessionRestoreResult.None)
+            return
+        }
+        if (!FirebaseAuthService.isCurrentEmailVerified()) {
+            clearSession()
             onResult(SessionRestoreResult.None)
             return
         }

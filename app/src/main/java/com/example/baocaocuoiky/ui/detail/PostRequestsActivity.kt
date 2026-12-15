@@ -43,6 +43,7 @@ class PostRequestsActivity : AppCompatActivity() {
         binding.rvPostRequests.adapter = adapter
 
         viewModel.loadPost(postId)
+        viewModel.syncVersion.observe(this) { viewModel.loadPost(postId) }
         
         viewModel.post.observe(this) { post ->
             if (post == null) {

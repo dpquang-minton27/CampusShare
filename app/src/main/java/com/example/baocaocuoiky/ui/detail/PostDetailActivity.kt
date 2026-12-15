@@ -69,6 +69,7 @@ class PostDetailActivity : AppCompatActivity() {
         }
 
         viewModel.loadPost(postId)
+        viewModel.syncVersion.observe(this) { viewModel.loadPost(postId) }
 
         binding.btnBack.setOnClickListener { finish() }
         binding.btnShare.setOnClickListener { sharePost() }
@@ -343,13 +344,22 @@ class PostDetailActivity : AppCompatActivity() {
             })
             positiveBtn.setOnClickListener {
                 val msg = dialogBinding.edtRequestMessage.text.toString().trim()
-                val sent = viewModel.sendRequest(post.postId, msg)
-                if (sent) {
-                    Toast.makeText(this, "Đã gửi yêu cầu thành công!", Toast.LENGTH_SHORT).show()
-                } else {
-                    Toast.makeText(this, "Không thể gửi yêu cầu", Toast.LENGTH_SHORT).show()
+                positiveBtn.isEnabled = false
+                viewModel.sendRequestConfirmed(post.postId, msg) { sent, error ->
+                    if (isFinishing || isDestroyed) return@sendRequestConfirmed
+                    runOnUiThread {
+                        positiveBtn.isEnabled = true
+                        if (sent) {
+                            Toast.makeText(this, "Đã gửi yêu cầu lên Firebase!", Toast.LENGTH_SHORT).show()
+                            dialog.dismiss()
+                        } else {
+                            Toast.makeText(this,
+                                error ?: "Không gửi được yêu cầu, vui lòng thử lại",
+                                Toast.LENGTH_LONG
+                            ).show()
+                        }
+                    }
                 }
-                dialog.dismiss()
             }
         }
         dialog.show()

@@ -35,6 +35,7 @@ class PostRequestsViewModel(application: Application) : AndroidViewModel(applica
     private val userRepository: UserRepository = UserRepository()
     private val sessionRepository: SessionRepository = SessionRepository(application)
 
+    val syncVersion: LiveData<Long> = postRepository.syncVersion
     private val _post = MutableLiveData<Post?>()
     val post: LiveData<Post?> = _post
 
@@ -52,31 +53,25 @@ class PostRequestsViewModel(application: Application) : AndroidViewModel(applica
     fun acceptRequest(postId: String, req: ExchangeRequest) {
         val uid = sessionRepository.getCurrentUser()?.userId
         if (uid == null) {
-            _actionResult.value = PostRequestActionResult.Failure(
-                "Phiên đăng nhập không hợp lệ. Vui lòng đăng nhập lại."
-            )
+            _actionResult.value = PostRequestActionResult.Failure("Vui lòng đăng nhập lại.")
             return
         }
-        val ok = requestRepository.acceptRequest(postId, req.requestId, actingUserId = uid)
-        _post.value = postRepository.getPostById(postId)
-        _requests.value = buildRows(postId)
-
-        if (ok) {
-            sessionRepository.syncCurrentUserFromStore()
+        requestRepository.acceptRequestConfirmed(postId, req.requestId, uid) { points, error ->
+            if (points == null) {
+                _actionResult.postValue(PostRequestActionResult.Failure(
+                    error ?: "Không thể xác nhận giao dịch Firebase."
+                ))
+                return@acceptRequestConfirmed
+            }
             val requester = userRepository.getUserById(req.requesterId)
             val zaloPhone = requester?.zaloPhone?.ifBlank { requester.phone }
                 ?.ifBlank { req.requesterPhone }
                 ?: req.requesterPhone.ifBlank { "Chưa cập nhật" }
-            val postTitle = _post.value?.title ?: "món đồ"
-            _actionResult.value = PostRequestActionResult.AcceptSuccess(
-                postTitle = postTitle,
+            _actionResult.postValue(PostRequestActionResult.AcceptSuccess(
+                postTitle = postRepository.getPostById(postId)?.title ?: "món đồ",
                 requesterName = req.requesterName,
                 zaloPhone = zaloPhone
-            )
-        } else {
-            _actionResult.value = PostRequestActionResult.Failure(
-                "Không thể chấp nhận yêu cầu này (bài đăng đã hoàn tất hoặc không hợp lệ)."
-            )
+            ))
         }
     }
 

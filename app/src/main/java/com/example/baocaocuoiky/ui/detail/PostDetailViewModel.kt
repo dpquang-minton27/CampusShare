@@ -12,6 +12,7 @@ import com.example.baocaocuoiky.data.model.User
 import com.example.baocaocuoiky.data.repository.PostRepository
 import com.example.baocaocuoiky.data.repository.RequestRepository
 import com.example.baocaocuoiky.data.repository.SessionRepository
+import com.example.baocaocuoiky.data.remote.FirebaseAuthService
 
 data class PostDetailUiState(
     val post: Post,
@@ -28,6 +29,7 @@ class PostDetailViewModel(application: Application) : AndroidViewModel(applicati
     private val requestRepository: RequestRepository = RequestRepository()
     private val sessionRepository: SessionRepository = SessionRepository(application)
 
+    val syncVersion: LiveData<Long> = postRepository.syncVersion
     private val _uiState = MutableLiveData<PostDetailUiState?>()
     val uiState: LiveData<PostDetailUiState?> = _uiState
 
@@ -63,10 +65,27 @@ class PostDetailViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun sendRequest(postId: String, message: String): Boolean {
+        if (FirebaseAuthService.isAvailable()) return false
         val currentUser = sessionRepository.getCurrentUser() ?: return false
         val request = requestRepository.sendRequest(postId, currentUser.userId, message)
         loadPost(postId)
         return request != null
+    }
+
+    fun sendRequestConfirmed(
+        postId: String,
+        message: String,
+        onComplete: (Boolean, String?) -> Unit
+    ) {
+        val currentUser = sessionRepository.getCurrentUser()
+        if (currentUser == null) {
+            onComplete(false, "Vui lòng đăng nhập lại")
+            return
+        }
+        requestRepository.sendRequestConfirmed(postId, currentUser.userId, message) { sent, error ->
+            if (sent) loadPost(postId)
+            onComplete(sent, error)
+        }
     }
 
     fun getAuthorizedContact(requestId: String): ContactInfo? {

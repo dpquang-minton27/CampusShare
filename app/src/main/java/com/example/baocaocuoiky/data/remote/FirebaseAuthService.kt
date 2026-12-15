@@ -32,6 +32,11 @@ object FirebaseAuthService {
         return getCurrentUid() != null
     }
 
+    fun isCurrentEmailVerified(): Boolean {
+        if (!isAvailable()) return false
+        return FirebaseAuth.getInstance().currentUser?.isEmailVerified == true
+    }
+
     fun signIn(
         email: String,
         password: String,

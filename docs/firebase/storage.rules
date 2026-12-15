@@ -1,26 +1,31 @@
 rules_version = '2';
 service firebase.storage {
   match /b/{bucket}/o {
-    // FB-05: Chỉ chủ sở hữu UID mới được ghi/xóa ảnh bài đăng trong thư mục của chính mình
+    // Upload ảnh của chính mình; mỗi ảnh tối đa 5 MB, tối đa 3 tên ảnh cố định.
     match /posts/{ownerUid}/{postId}/{fileName} {
-      allow read: if true;
-      allow write: if request.auth != null
+      allow read: if request.auth != null && request.auth.token.email_verified == true;
+      allow create, update: if request.auth != null
         && request.auth.uid == ownerUid
-        && request.resource.size < 5 * 1024 * 1024
-        && request.resource.contentType.matches('image/.*');
+        && request.auth.token.email_verified == true
+        && fileName.matches('img_[012][.]jpg')
+        && request.resource.size <= 5 * 1024 * 1024
+        && request.resource.contentType.matches('image/(jpeg|png|webp)');
       allow delete: if request.auth != null
-        && request.auth.uid == ownerUid;
+        && request.auth.uid == ownerUid
+        && request.auth.token.email_verified == true;
     }
 
-    // FB-05: Chỉ chủ tài khoản UID mới được ghi/xóa avatar của chính mình
     match /avatars/{userId}/{fileName} {
-      allow read: if true;
-      allow write: if request.auth != null
+      allow read: if request.auth != null && request.auth.token.email_verified == true;
+      allow create, update: if request.auth != null
         && request.auth.uid == userId
-        && request.resource.size < 3 * 1024 * 1024
-        && request.resource.contentType.matches('image/.*');
+        && request.auth.token.email_verified == true
+        && fileName == 'avatar.jpg'
+        && request.resource.size <= 3 * 1024 * 1024
+        && request.resource.contentType.matches('image/(jpeg|png|webp)');
       allow delete: if request.auth != null
-        && request.auth.uid == userId;
+        && request.auth.uid == userId
+        && request.auth.token.email_verified == true;
     }
   }
 }

@@ -415,6 +415,7 @@ object AppDataStore {
     /** Đọc lại bài đăng & người dùng mới nhất từ store để tránh dùng đối tượng Post cũ từ UI */
     @Synchronized
     fun sendRequestById(postId: String, actingUserId: String, message: String): ExchangeRequest? {
+        if (FirebaseAuthService.isAvailable()) return null
         val cleanMessage = message.trim()
         if (postId.isBlank() || actingUserId.isBlank() || cleanMessage.length !in 1..200) return null
         val pIdx = posts.indexOfFirst { it.postId == postId }
@@ -499,6 +500,8 @@ object AppDataStore {
         actingUserId: String,
         rewardPoints: Int = 10
     ): Int? {
+        // Không ghi dữ liệu local trước khi transaction Firebase xác nhận.
+        if (FirebaseAuthService.isAvailable()) return null
         if (actingUserId.isBlank() || post.postId.isBlank() || post.ownerId != actingUserId) return null
         // Chống cộng điểm trùng nếu postId đã tồn tại
         if (posts.any { it.postId == post.postId }) return null
@@ -532,13 +535,8 @@ object AppDataStore {
         if (req.requestStatus != RequestStatus.PENDING) return false
         val cancelled = req.copy(requestStatus = RequestStatus.CANCELLED)
         requests[idx] = cancelled
-        val pIdx = posts.indexOfFirst { it.postId == req.postId }
-        if (pIdx != -1) {
-            val nextCount = (posts[pIdx].requestCount - 1).coerceAtLeast(0)
-            val updatedPost = posts[pIdx].copy(requestCount = nextCount)
-            posts[pIdx] = updatedPost
-            FirebaseSyncManager.syncPost(updatedPost)
-        }
+        // requestCount biểu thị TỔNG yêu cầu đã gửi, không giảm khi CANCELLED.
+        // Tránh ghi đè Post bằng snapshot cũ và tránh hai thao tác ghi rời rạc.
         FirebaseSyncManager.syncRequest(cancelled)
         return true
     }
@@ -567,6 +565,8 @@ object AppDataStore {
     /** Chấp nhận 1 người nhận duy nhất: khóa bài đăng, từ chối các yêu cầu còn lại và cộng +20 Điểm Sống Xanh cho chủ bài */
     @Synchronized
     fun acceptRequest(postId: String, requestId: String, actingUserId: String): Boolean {
+        // Luồng Firebase phải đi qua RequestRepository.acceptRequestConfirmed().
+        if (FirebaseAuthService.isAvailable()) return false
         if (actingUserId.isBlank() || isUserLocked(actingUserId)) return false
         val winner = requests.firstOrNull { it.requestId == requestId && it.postId == postId } ?: return false
         val postIdx = posts.indexOfFirst { it.postId == postId }

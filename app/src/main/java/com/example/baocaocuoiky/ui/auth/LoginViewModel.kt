@@ -8,6 +8,7 @@ import com.example.baocaocuoiky.data.model.User
 import com.example.baocaocuoiky.data.repository.SessionRepository
 import com.example.baocaocuoiky.data.repository.SessionRestoreResult
 import com.example.baocaocuoiky.data.repository.UserRepository
+import com.example.baocaocuoiky.data.remote.FirebaseAuthService
 
 sealed class LoginResult {
     data class Success(val user: User) : LoginResult()
@@ -98,6 +99,14 @@ class LoginViewModel(application: Application) : AndroidViewModel(application) {
         userRepository.loginWithFirebase(email.trim(), password) { user ->
             _isLoading.postValue(false)
             if (user != null) {
+                if (userRepository.isFirebaseAuthEnabled()
+                    && !FirebaseAuthService.isCurrentEmailVerified()) {
+                    FirebaseAuthService.signOut()
+                    _loginResult.postValue(LoginResult.Error(
+                        "Email chưa được xác minh. Hãy mở liên kết trong hộp thư sinh viên rồi đăng nhập lại."
+                    ))
+                    return@loginWithFirebase
+                }
                 if (user.isLocked) {
                     _loginResult.postValue(LoginResult.AccountLocked(user.fullName))
                 } else {

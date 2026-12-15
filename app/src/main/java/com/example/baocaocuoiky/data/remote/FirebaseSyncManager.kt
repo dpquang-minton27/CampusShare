@@ -607,6 +607,25 @@ object FirebaseSyncManager {
             .sortedByDescending { it.createdAt }
         AppDataStore.replaceRequestsFromRemote(merged)
         bumpSyncVersion()
+        // Người nhận tự công bố SĐT/Zalo của CHÍNH mình sau khi được ACCEPTED.
+        val uid = FirebaseAuthService.getCurrentUid()
+        if (!uid.isNullOrBlank()) {
+            val me = AppDataStore.registeredAccounts.firstOrNull {
+                it.first.userId == uid
+            }?.first
+            if (me != null && me.phone.isNotBlank()) {
+                merged.filter { it.requesterId == uid && it.requestStatus == RequestStatus.ACCEPTED }
+                    .forEach { req ->
+                        val shared = receivedContactsCache[req.requestId]
+                        if (shared?.get("requesterPhone") != me.phone
+                            || shared?.get("requesterZalo") != me.zaloPhone) {
+                            FirestoreCommandService.publishRequesterContact(
+                                req.requestId, uid, me.phone, me.zaloPhone
+                            )
+                        }
+                    }
+            }
+        }
     }
 
     /**
@@ -925,6 +944,7 @@ object FirebaseSyncManager {
         acceptedRequestId: String
     ) {
         db.collection(COL_REQUESTS)
+            .whereEqualTo("ownerId", FirebaseAuthService.getCurrentUid() ?: return)
             .whereEqualTo("postId", postId)
             .whereEqualTo("requestStatus", RequestStatus.PENDING)
             .get()

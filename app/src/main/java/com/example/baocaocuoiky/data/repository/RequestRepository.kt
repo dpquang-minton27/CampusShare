@@ -7,6 +7,8 @@ import com.example.baocaocuoiky.data.model.ExchangeRequest
 import com.example.baocaocuoiky.data.model.Post
 import com.example.baocaocuoiky.data.model.User
 import com.example.baocaocuoiky.data.remote.FirebaseSyncManager
+import com.example.baocaocuoiky.data.remote.FirestoreCommandService
+import com.example.baocaocuoiky.data.remote.FirebaseAuthService
 
 class RequestRepository {
 
@@ -33,6 +35,21 @@ class RequestRepository {
         return AppDataStore.sendRequestById(postId, actingUserId, message)
     }
 
+    /** Gửi Request và tăng requestCount trong cùng transaction Firestore. */
+    fun sendRequestConfirmed(
+        postId: String,
+        actingUserId: String,
+        message: String,
+        onComplete: (Boolean, String?) -> Unit
+    ) {
+        if (FirebaseAuthService.isAvailable()) {
+            FirestoreCommandService.sendRequest(postId, actingUserId, message, onComplete)
+        } else {
+            val request = sendRequest(postId, actingUserId, message)
+            onComplete(request != null, if (request == null) "Không tạo được Request demo" else null)
+        }
+    }
+
     fun sendRequest(post: Post, requester: User, message: String): ExchangeRequest? {
         return AppDataStore.sendRequestById(post.postId, requester.userId, message)
     }
@@ -51,6 +68,23 @@ class RequestRepository {
     
     fun acceptRequest(postId: String, requestId: String, actingUserId: String): Boolean {
         return AppDataStore.acceptRequest(postId, requestId, actingUserId)
+    }
+
+    /** Chỉ callback success sau khi transaction Firestore thành công. */
+    fun acceptRequestConfirmed(
+        postId: String,
+        requestId: String,
+        actingUserId: String,
+        onComplete: (Int?, String?) -> Unit
+    ) {
+        if (FirebaseAuthService.isAvailable()) {
+            FirestoreCommandService.acceptRequest(postId, requestId, actingUserId, onComplete)
+        } else {
+            val ok = acceptRequest(postId, requestId, actingUserId)
+            val points = if (ok) AppDataStore.registeredAccounts
+                .firstOrNull { it.first.userId == actingUserId }?.first?.greenPoints else null
+            onComplete(points, if (ok) null else "Không thể duyệt yêu cầu demo")
+        }
     }
     
     fun getRequestsByPostId(postId: String): List<ExchangeRequest> {

@@ -55,18 +55,16 @@ class RequestsViewModel(application: Application) : AndroidViewModel(application
             _actionResult.value = RequestActionResult.Failure("Vui lòng đăng nhập lại.")
             return
         }
-        val ok = requestRepository.acceptRequest(postId, requestId, actingUserId = uid)
-        if (ok) {
-            val latest = sessionRepository.syncCurrentUserFromStore()
-                ?: userRepository.getUserById(uid)
-            _updatedUser.value = latest
-            _actionResult.value = RequestActionResult.AcceptSuccess(latest?.greenPoints ?: 0)
-        } else {
-            _actionResult.value = RequestActionResult.Failure(
-                "Không thể chấp nhận yêu cầu này (bài đăng đã hoàn tất hoặc không hợp lệ)."
-            )
+        requestRepository.acceptRequestConfirmed(postId, requestId, uid) { points, error ->
+            if (points != null) {
+                _actionResult.postValue(RequestActionResult.AcceptSuccess(points))
+            } else {
+                _actionResult.postValue(RequestActionResult.Failure(
+                    error ?: "Giao dịch Firebase không thành công."
+                ))
+            }
+            // Cache được cập nhật bởi snapshot listener; yêu cầu tải lại khi có syncVersion.
         }
-        loadRequests(isReceivedTab = true)
     }
 
     fun rejectRequest(requestId: String, reason: String) {

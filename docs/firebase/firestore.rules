@@ -1,166 +1,195 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-
-    function isSignedIn() {
+    function signedIn() {
       return request.auth != null;
     }
-
-    function currentUserPath() {
-      return /databases/$(database)/documents/users/$(request.auth.uid);
+    function verified() {
+      return signedIn() && request.auth.token.email_verified == true;
+    }
+    function userPath(uid) {
+      return /databases/$(database)/documents/users/$(uid);
+    }
+    function profilePath(uid) {
+      return /databases/$(database)/documents/publicProfiles/$(uid);
+    }
+    function postPath(postId) {
+      return /databases/$(database)/documents/posts/$(postId);
+    }
+    function reqPath(requestId) {
+      return /databases/$(database)/documents/requests/$(requestId);
+    }
+    function eventPath(eventId) {
+      return /databases/$(database)/documents/green_point_transactions/$(eventId);
+    }
+    function active() {
+      return verified()
+        && exists(userPath(request.auth.uid))
+        && get(userPath(request.auth.uid)).data.isLocked == false;
+    }
+    function admin() {
+      return active() && get(userPath(request.auth.uid)).data.role == 'ADMIN';
+    }
+    function studentMail() {
+      return request.auth.token.email is string
+        && request.auth.token.email.matches('.*@sv[.]ute[.]udn[.]vn');
+    }
+    function changesOnly(fields) {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(fields);
+    }
+    function rewardUpdate(uid) {
+      let eventId = request.resource.data.get('lastRewardEventId', '');
+      return eventId is string
+        && eventId.size() > 0
+        && eventId != resource.data.get('lastRewardEventId', '')
+        && changesOnly(['greenPoints', 'lastRewardEventId', 'updatedAt'])
+        && !exists(eventPath(eventId))
+        && getAfter(eventPath(eventId)).data.transactionId == eventId
+        && getAfter(eventPath(eventId)).data.userId == uid
+        && getAfter(eventPath(eventId)).data.points in [10, 20]
+        && request.resource.data.greenPoints == resource.data.greenPoints
+          + getAfter(eventPath(eventId)).data.points;
+    }
+    function acceptsWinner(postId) {
+      let rid = request.resource.data.acceptedRequestId;
+      return resource.data.postStatus == 'AVAILABLE'
+        && rid is string && rid.size() > 0
+        && request.resource.data.postStatus == (
+          resource.data.postType == 'GIVE_AWAY' ? 'TAKEN' : 'EXCHANGED')
+        && resource.data.postType in ['GIVE_AWAY', 'EXCHANGE']
+        && changesOnly(['postStatus', 'acceptedRequestId', 'updatedAt'])
+        && get(reqPath(rid)).data.postId == postId
+        && get(reqPath(rid)).data.ownerId == request.auth.uid
+        && get(reqPath(rid)).data.requestStatus == 'PENDING'
+        && getAfter(reqPath(rid)).data.requestStatus == 'ACCEPTED';
+    }
+    function addsRequest(postId) {
+      let rid = 'req_' + postId + '_' + request.auth.uid;
+      return resource.data.postStatus == 'AVAILABLE'
+        && changesOnly(['requestCount', 'updatedAt'])
+        && request.resource.data.requestCount == resource.data.requestCount + 1
+        && !exists(reqPath(rid))
+        && getAfter(reqPath(rid)).data.postId == postId
+        && getAfter(reqPath(rid)).data.requesterId == request.auth.uid
+        && getAfter(reqPath(rid)).data.requestStatus == 'PENDING';
+    }
+    function ownerContentEdit() {
+      return changesOnly([
+        'title', 'description', 'categoryId', 'categoryName',
+        'conditionPercent', 'pickupLocation', 'imageUrl', 'imageUrls',
+        'postType', 'exchangeNote', 'updatedAt'
+      ]);
+    }
+    function ownerHide() {
+      return resource.data.postStatus in ['AVAILABLE', 'PENDING']
+        && request.resource.data.postStatus == 'HIDDEN'
+        && request.resource.data.hiddenBy == 'OWNER'
+        && request.resource.data.hiddenFromStatus == resource.data.postStatus
+        && changesOnly(['postStatus', 'hiddenBy', 'hiddenFromStatus', 'updatedAt']);
+    }
+    function ownerRestore() {
+      return resource.data.postStatus == 'HIDDEN'
+        && resource.data.hiddenBy == 'OWNER'
+        && resource.data.hiddenFromStatus in ['AVAILABLE', 'PENDING']
+        && request.resource.data.postStatus == resource.data.hiddenFromStatus
+        && request.resource.data.hiddenBy == null
+        && request.resource.data.hiddenFromStatus == null
+        && changesOnly(['postStatus', 'hiddenBy', 'hiddenFromStatus', 'updatedAt']);
     }
 
-    function currentUserDoc() {
-      return get(currentUserPath()).data;
-    }
-
-    function isActiveUser() {
-      return isSignedIn()
-        && exists(currentUserPath())
-        && currentUserDoc().isLocked != true;
-    }
-
-    function isAdmin() {
-      return isActiveUser() && currentUserDoc().role == 'ADMIN';
-    }
-
-    // --- Categories: công khai đọc, chỉ Admin sửa ---
     match /categories/{categoryId} {
       allow read: if true;
-      allow write: if isAdmin();
+      allow create, update, delete: if admin();
     }
 
-    // --- FB-01 & FB-02: Hồ sơ riêng tư users/{userId} ---
-    // Chỉ chủ tài khoản hoặc Admin được đọc; chỉ Admin được list toàn bộ.
-    // Người dùng thường chỉ được sửa các trường hồ sơ cho phép, KHÔNG được tự sửa greenPoints/role/isLocked.
-    match /users/{userId} {
-      allow get: if isSignedIn() && (request.auth.uid == userId || isAdmin());
-      allow list: if isAdmin();
-
-      allow create: if isSignedIn()
-        && request.auth.uid == userId
-        && request.resource.data.userId == userId
+    match /users/{uid} {
+      // Đăng ký được phép trước khi email được xác minh; chưa được làm nghiệp vụ.
+      allow get: if signedIn() && (request.auth.uid == uid || admin());
+      allow list: if admin();
+      allow create: if signedIn()
+        && studentMail()
+        && request.auth.uid == uid
+        && request.resource.data.userId == uid
+        && request.resource.data.email == request.auth.token.email
         && request.resource.data.role == 'STUDENT'
         && request.resource.data.isLocked == false
         && request.resource.data.greenPoints == 50
-        && !('password' in request.resource.data);
-
-      allow update: if isAdmin() || (
-        isActiveUser()
-        && request.auth.uid == userId
+        && !('password' in request.resource.data)
+        && request.resource.data.keys().hasOnly([
+          'userId','fullName','studentId','className','email','phone',
+          'zaloPhone','avatarUrl','greenPoints','role','isLocked','updatedAt'
+        ]);
+      allow update: if admin() || (
+        active() && request.auth.uid == uid
+        && request.resource.data.userId == resource.data.userId
+        && request.resource.data.role == resource.data.role
+        && request.resource.data.email == resource.data.email
+        && request.resource.data.isLocked == resource.data.isLocked
+        && request.resource.data.studentId == resource.data.studentId
         && !('password' in request.resource.data)
         && (
-          // 1) Cập nhật hồ sơ thông thường: không chạm greenPoints, role, isLocked, email, studentId
-          request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-            'fullName', 'className', 'phone', 'zaloPhone', 'avatarUrl', 'updatedAt'
-          ])
-          ||
-          // 2) Cộng điểm Sống Xanh (+10 khi tạo bài hoặc +20 khi chốt giao dịch) trong cùng Transaction
-          (
-            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['greenPoints', 'updatedAt'])
-            && request.resource.data.greenPoints is int
-            && (
-              request.resource.data.greenPoints == resource.data.greenPoints + 10
-              || request.resource.data.greenPoints == resource.data.greenPoints + 20
-            )
-          )
+          changesOnly(['fullName','className','phone','zaloPhone','avatarUrl','updatedAt'])
+          || rewardUpdate(uid)
         )
       );
-
       allow delete: if false;
     }
 
-    // --- FB-01: Hồ sơ công khai (không chứa email/SĐT/Zalo) ---
-    match /publicProfiles/{userId} {
-      allow read: if isSignedIn();
-      allow create, update: if isAdmin() || (
-        isSignedIn()
-        && request.auth.uid == userId
-        && !('email' in request.resource.data)
-        && !('phone' in request.resource.data)
-        && !('zaloPhone' in request.resource.data)
-        && !('password' in request.resource.data)
+    match /publicProfiles/{uid} {
+      allow read: if active();
+      allow create, update: if admin() || (
+        signedIn() && request.auth.uid == uid
+        && request.resource.data.userId == uid
+        && request.resource.data.keys().hasOnly([
+          'userId','fullName','className','avatarUrl','greenPoints','updatedAt'
+        ])
+        && request.resource.data.greenPoints == getAfter(userPath(uid)).data.greenPoints
+        && ( !exists(profilePath(uid)) || changesOnly([
+          'fullName','className','avatarUrl','greenPoints','updatedAt'
+        ]) )
       );
       allow delete: if false;
     }
 
-    // --- FB-04 & FB-14: Bài đăng posts/{postId} ---
-    // Chỉ công khai bài AVAILABLE / TAKEN / EXCHANGED; bài PENDING / HIDDEN chỉ chủ bài hoặc Admin thấy.
     match /posts/{postId} {
-      allow read: if resource.data.postStatus in ['AVAILABLE', 'TAKEN', 'EXCHANGED']
-        || (isSignedIn() && (resource.data.ownerId == request.auth.uid || isAdmin()));
-
-      allow create: if isActiveUser()
+      allow read: if active() && (
+        resource.data.postStatus in ['AVAILABLE','TAKEN','EXCHANGED']
+        || resource.data.ownerId == request.auth.uid
+        || admin()
+      );
+      allow create: if active()
+        && request.resource.data.postId == postId
         && request.resource.data.ownerId == request.auth.uid
-        && request.resource.data.postStatus in ['AVAILABLE', 'PENDING']
+        && request.resource.data.postStatus in ['AVAILABLE','PENDING']
+        && request.resource.data.postType in ['GIVE_AWAY','EXCHANGE']
         && request.resource.data.requestCount == 0
-        && !('ownerPhone' in request.resource.data);
-
-      allow update: if isAdmin() || (
-        isActiveUser()
+        && request.resource.data.acceptedRequestId == null
+        && !('ownerPhone' in request.resource.data)
+        && request.resource.data.imageUrls is list
+        && request.resource.data.imageUrls.size() <= 3;
+      allow update: if admin() || (
+        active()
         && resource.data.ownerId == request.auth.uid
-        && resource.data.postStatus != 'TAKEN'
-        && resource.data.postStatus != 'EXCHANGED'
         && request.resource.data.ownerId == resource.data.ownerId
+        && request.resource.data.postId == resource.data.postId
         && request.resource.data.createdAt == resource.data.createdAt
         && !('ownerPhone' in request.resource.data)
-        && (
-          // Sửa nội dung bài đăng (không đổi trạng thái, không đổi requestCount, không đổi acceptedRequestId)
-          request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-            'title', 'description', 'categoryId', 'categoryName',
-            'conditionPercent', 'pickupLocation', 'imageUrl', 'imageUrls',
-            'postType', 'exchangeNote', 'updatedAt'
-          ])
-          ||
-          // Chủ bài tự ẩn bài AVAILABLE/PENDING
-          (
-            request.resource.data.postStatus == 'HIDDEN'
-            && request.resource.data.hiddenBy == 'OWNER'
-            && request.resource.data.hiddenFromStatus == resource.data.postStatus
-          )
-          ||
-          // Chủ bài mở lại bài do chính mình ẩn (không mở bài bị ADMIN ẩn, không vượt duyệt PENDING)
-          (
-            resource.data.postStatus == 'HIDDEN'
-            && resource.data.hiddenBy == 'OWNER'
-            && request.resource.data.postStatus == resource.data.hiddenFromStatus
-            && request.resource.data.hiddenBy == null
-            && request.resource.data.hiddenFromStatus == null
-          )
-          ||
-          // Chốt giao dịch trong Transaction: AVAILABLE -> TAKEN/EXCHANGED + gắn acceptedRequestId
-          (
-            resource.data.postStatus == 'AVAILABLE'
-            && request.resource.data.postStatus in ['TAKEN', 'EXCHANGED']
-            && request.resource.data.acceptedRequestId is string
-            && request.resource.data.acceptedRequestId.size() > 0
-          )
-        )
-      ) || (
-        // Cho phép tăng/giảm requestCount từ người gửi yêu cầu trong Transaction
-        isActiveUser()
-        && resource.data.postStatus == 'AVAILABLE'
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['requestCount', 'updatedAt'])
-      );
-
-      allow delete: if isAdmin() || (
-        isActiveUser()
-        && resource.data.ownerId == request.auth.uid
         && resource.data.postStatus != 'TAKEN'
         && resource.data.postStatus != 'EXCHANGED'
-      );
+        && (ownerContentEdit() || ownerHide() || ownerRestore() || acceptsWinner(postId))
+      ) || (active() && addsRequest(postId));
+      // Để an toàn dữ liệu: tạm khóa xóa vật lý từ Android, dùng nút Ẩn bài.
+      allow delete: if false;
     }
 
-    // --- FB-03: Yêu cầu nhận/trao đổi requests/{requestId} ---
-    // Chỉ chuyển trạng thái hợp lệ và chỉ sửa các trường cho phép.
     match /requests/{requestId} {
-      allow read: if isSignedIn() && (
-        isAdmin()
-        || resource.data.ownerId == request.auth.uid
+      allow read: if active() && (
+        admin() || resource.data.ownerId == request.auth.uid
         || resource.data.requesterId == request.auth.uid
       );
-
-      allow create: if isActiveUser()
+      allow create: if active()
+        && requestId == 'req_' + request.resource.data.postId + '_' + request.auth.uid
+        && request.resource.data.requestId == requestId
         && request.resource.data.requesterId == request.auth.uid
         && request.resource.data.ownerId != request.auth.uid
         && request.resource.data.requestStatus == 'PENDING'
@@ -169,60 +198,91 @@ service cloud.firestore {
         && request.resource.data.message.size() <= 200
         && !('ownerPhone' in request.resource.data)
         && !('requesterPhone' in request.resource.data)
-        && get(/databases/$(database)/documents/posts/$(request.resource.data.postId)).data.postStatus == 'AVAILABLE';
-
-      allow update: if isAdmin() || (
-        isActiveUser()
+        && get(postPath(request.resource.data.postId)).data.ownerId == request.resource.data.ownerId
+        && get(postPath(request.resource.data.postId)).data.postStatus == 'AVAILABLE'
+        && getAfter(postPath(request.resource.data.postId)).data.requestCount
+          == get(postPath(request.resource.data.postId)).data.requestCount + 1;
+      allow update: if active()
+        && resource.data.requestId == requestId
         && resource.data.requestStatus == 'PENDING'
         && (
-          // Người gửi chỉ được hủy yêu cầu đang PENDING
           (
             resource.data.requesterId == request.auth.uid
             && request.resource.data.requestStatus == 'CANCELLED'
-            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['requestStatus', 'updatedAt'])
-          )
-          ||
-          // Chủ bài chỉ được ACCEPTED hoặc REJECTED yêu cầu đang PENDING
-          (
+            && changesOnly(['requestStatus','updatedAt'])
+          ) || (
             resource.data.ownerId == request.auth.uid
-            && request.resource.data.requestStatus in ['ACCEPTED', 'REJECTED']
-            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-              'requestStatus', 'rejectReason', 'updatedAt'
-            ])
+            && request.resource.data.requestStatus == 'REJECTED'
+            && changesOnly(['requestStatus','rejectReason','updatedAt'])
+          ) || (
+            resource.data.ownerId == request.auth.uid
+            && request.resource.data.requestStatus == 'ACCEPTED'
+            && changesOnly(['requestStatus','updatedAt'])
+            && get(postPath(resource.data.postId)).data.postStatus == 'AVAILABLE'
+            && getAfter(postPath(resource.data.postId)).data.acceptedRequestId == requestId
+            && getAfter(postPath(resource.data.postId)).data.postStatus in ['TAKEN','EXCHANGED']
           )
-        )
-      );
-
-      allow delete: if isAdmin() || (
-        isActiveUser() && resource.data.ownerId == request.auth.uid
-      );
+        );
+      allow delete: if false;
     }
 
-    // --- FB-09: Chia sẻ thông tin liên hệ có kiểm soát (chỉ 2 bên khi ACCEPTED) ---
     match /contactShares/{requestId} {
-      allow read: if isSignedIn() && (
-        isAdmin()
-        || resource.data.ownerId == request.auth.uid
+      allow read: if active() && (
+        admin() || resource.data.ownerId == request.auth.uid
         || resource.data.requesterId == request.auth.uid
       );
-      allow create, update: if isActiveUser()
-        && request.resource.data.ownerId == request.auth.uid;
-      allow delete: if isAdmin();
+      allow create: if active()
+        && request.resource.data.requestId == requestId
+        && request.resource.data.ownerId == request.auth.uid
+        && get(reqPath(requestId)).data.requestStatus == 'PENDING'
+        && getAfter(reqPath(requestId)).data.requestStatus == 'ACCEPTED'
+        && getAfter(reqPath(requestId)).data.ownerId == request.auth.uid
+        && request.resource.data.postId == getAfter(reqPath(requestId)).data.postId
+        && request.resource.data.requesterId == getAfter(reqPath(requestId)).data.requesterId
+        && getAfter(postPath(request.resource.data.postId)).data.acceptedRequestId == requestId;
+      // Sau ACCEPT, người nhận chỉ được bổ sung thông tin liên hệ của chính mình.
+      allow update: if active()
+        && resource.data.requesterId == request.auth.uid
+        && get(reqPath(requestId)).data.requestStatus == 'ACCEPTED'
+        && changesOnly(['requesterPhone','requesterZalo','updatedAt']);
+      allow delete: if false;
     }
 
-    // --- Yêu thích theo từng UID ---
-    match /favorites/{userId} {
-      allow read, write: if isActiveUser() && request.auth.uid == userId;
+    match /favorites/{uid} {
+      allow read, write: if active() && uid == request.auth.uid;
     }
 
-    // --- Nhật ký Điểm Sống Xanh (chống cộng điểm trùng) ---
-    match /green_point_transactions/{txId} {
-      allow read: if isSignedIn() && (
-        isAdmin() || resource.data.userId == request.auth.uid
+    match /green_point_transactions/{eventId} {
+      allow read: if active() && (
+        admin() || resource.data.userId == request.auth.uid
       );
-      allow create: if isActiveUser()
+      allow create: if active()
+        && request.resource.data.transactionId == eventId
         && request.resource.data.userId == request.auth.uid
-        && request.resource.data.points in [10, 20];
+        && request.resource.data.points in [10,20]
+        && getAfter(userPath(request.auth.uid)).data.lastRewardEventId == eventId
+        && getAfter(userPath(request.auth.uid)).data.greenPoints
+          == get(userPath(request.auth.uid)).data.greenPoints + request.resource.data.points
+        && (
+          (
+            request.resource.data.reason == 'CREATE_POST'
+            && request.resource.data.points == 10
+            && eventId == 'CREATE_POST_' + request.resource.data.postId
+            && !exists(postPath(request.resource.data.postId))
+            && getAfter(postPath(request.resource.data.postId)).data.ownerId == request.auth.uid
+            && getAfter(postPath(request.resource.data.postId)).data.postId == request.resource.data.postId
+          ) || (
+            request.resource.data.reason == 'ACCEPT_REQUEST'
+            && request.resource.data.points == 20
+            && eventId == 'ACCEPT_REQUEST_' + request.resource.data.postId
+            && get(postPath(request.resource.data.postId)).data.ownerId == request.auth.uid
+            && get(postPath(request.resource.data.postId)).data.postStatus == 'AVAILABLE'
+            && getAfter(postPath(request.resource.data.postId)).data.postStatus in ['TAKEN','EXCHANGED']
+            && getAfter(postPath(request.resource.data.postId)).data.acceptedRequestId is string
+            && get(reqPath(getAfter(postPath(request.resource.data.postId)).data.acceptedRequestId)).data.requestStatus == 'PENDING'
+            && getAfter(reqPath(getAfter(postPath(request.resource.data.postId)).data.acceptedRequestId)).data.requestStatus == 'ACCEPTED'
+          )
+        );
       allow update, delete: if false;
     }
   }
