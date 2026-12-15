@@ -1,15 +1,18 @@
 package com.example.baocaocuoiky.data.local
 
+import android.net.Uri
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import com.example.baocaocuoiky.data.model.User
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.io.File
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 @RunWith(AndroidJUnit4::class)
 class LocalPersistenceInstrumentedTest {
@@ -75,13 +78,58 @@ class LocalPersistenceInstrumentedTest {
             assertTrue(users.length() > 0)
             for (index in 0 until users.length()) {
                 val storedPassword = users.getJSONObject(index).getString("password")
-                assertTrue(
-                    "Password must be stored as a PBKDF2 hash",
-                    LocalPasswordHasher.isEncoded(storedPassword)
-                )
+                assertTrue("Password must be stored as a PBKDF2 hash", LocalPasswordHasher.isEncoded(storedPassword))
             }
         } finally {
             database.close()
         }
+    }
+
+    @Test
+    fun pickedPostImage_isCopiedIntoPrivateStorageAndSurvivesSourceRemoval() {
+        LocalMediaStore.initialize(context)
+        val source = File(context.cacheDir, "campusshare_post_${UUID.randomUUID()}.jpg")
+        source.writeBytes(byteArrayOf(1, 2, 3, 4, 5, 6))
+        val latch = CountDownLatch(1)
+        var outcome: Result<List<String>>? = null
+
+        LocalMediaStore.persistPostImages("media_test_post", listOf(Uri.fromFile(source).toString())) {
+            outcome = it
+            latch.countDown()
+        }
+
+        assertTrue("Ảnh phải được sao chép trong thời hạn kiểm thử.", latch.await(15, TimeUnit.SECONDS))
+        val savedUri = Uri.parse(outcome!!.getOrThrow().single())
+        assertEquals("file", savedUri.scheme)
+        val savedFile = File(savedUri.path!!)
+        assertTrue(savedFile.isFile)
+        assertTrue(savedFile.absolutePath.startsWith(context.filesDir.absolutePath))
+        source.delete()
+        assertTrue("Ảnh đã lưu phải còn tồn tại sau khi xóa URI nguồn.", savedFile.isFile)
+        savedFile.delete()
+    }
+
+    @Test
+    fun pickedAvatar_isCopiedAsynchronouslyIntoPrivateStorage() {
+        LocalMediaStore.initialize(context)
+        val source = File(context.cacheDir, "campusshare_avatar_${UUID.randomUUID()}.jpg")
+        source.writeBytes(byteArrayOf(9, 8, 7, 6, 5, 4))
+        val latch = CountDownLatch(1)
+        var outcome: Result<Uri>? = null
+
+        LocalMediaStore.persistAvatar(context, "media_test_user", Uri.fromFile(source)) {
+            outcome = it
+            latch.countDown()
+        }
+
+        assertTrue("Avatar phải được sao chép trong thời hạn kiểm thử.", latch.await(15, TimeUnit.SECONDS))
+        val savedUri = outcome!!.getOrThrow()
+        assertEquals("file", savedUri.scheme)
+        val savedFile = File(savedUri.path!!)
+        assertTrue(savedFile.isFile)
+        assertTrue(savedFile.absolutePath.startsWith(context.filesDir.absolutePath))
+        source.delete()
+        assertTrue("Avatar đã lưu phải còn tồn tại sau khi xóa URI nguồn.", savedFile.isFile)
+        savedFile.delete()
     }
 }

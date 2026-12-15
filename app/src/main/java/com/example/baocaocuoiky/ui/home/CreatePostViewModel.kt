@@ -29,9 +29,7 @@ class CreatePostViewModel(application: Application) : AndroidViewModel(applicati
     val editingPost: LiveData<Post?> = _editingPost
 
     fun loadPost(postId: String?) {
-        if (postId != null) {
-            _editingPost.value = postRepository.getPostById(postId)
-        }
+        if (postId != null) _editingPost.value = postRepository.getPostById(postId)
     }
 
     fun createOrUpdatePost(
@@ -51,7 +49,6 @@ class CreatePostViewModel(application: Application) : AndroidViewModel(applicati
             _createResult.value = CreatePostResult.Error("Vui lòng đăng nhập để đăng tin.")
             return
         }
-
         if (title.trim().length < 3) {
             _createResult.value = CreatePostResult.ValidationError("title", "Tên món đồ phải từ 3 ký tự!")
             return
@@ -75,8 +72,14 @@ class CreatePostViewModel(application: Application) : AndroidViewModel(applicati
         }
         val targetPostId = editingPostId ?: "p_${UUID.randomUUID().toString().take(6)}"
 
-        // Nếu Firebase Storage đang hoạt động, tải ảnh lên Cloud Storage trước để máy khác xem được
-        postRepository.uploadPostImages(targetPostId, finalImages) { uploadedImages ->
+        // Copy selected files into app-private storage before saving the post in SQLite.
+        postRepository.uploadPostImages(targetPostId, finalImages) { imageResult ->
+            val uploadedImages = imageResult.getOrElse { error ->
+                _createResult.postValue(
+                    CreatePostResult.Error(error.message ?: "Không thể lưu ảnh. Vui lòng thử lại.")
+                )
+                return@uploadPostImages
+            }
             val coverImage = uploadedImages.firstOrNull() ?: finalImages.first()
             if (editingPostId == null) {
                 val newPost = Post(

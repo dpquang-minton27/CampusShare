@@ -3,9 +3,9 @@ package com.example.baocaocuoiky.data.repository
 import android.content.Context
 import android.net.Uri
 import com.example.baocaocuoiky.data.local.AppDataStore
+import com.example.baocaocuoiky.data.local.LocalMediaStore
 import com.example.baocaocuoiky.data.local.ProfileLocalStore
 import com.example.baocaocuoiky.data.local.SessionManager
-import com.example.baocaocuoiky.data.local.LocalMediaStore
 import com.example.baocaocuoiky.data.model.User
 
 sealed class SessionRestoreResult {
@@ -37,9 +37,7 @@ class SessionRepository(context: Context) {
             }
             is SessionRestoreResult.Locked,
             SessionRestoreResult.None -> {
-                if (savedUser != null) {
-                    SessionManager.clearSession(appContext)
-                }
+                if (savedUser != null) SessionManager.clearSession(appContext)
             }
         }
         return result
@@ -59,34 +57,53 @@ class SessionRepository(context: Context) {
         return restored
     }
 
-    fun updateProfile(updated: User, pendingAvatarUri: Uri? = null) {
-        AppDataStore.updateUser(updated)
-        SessionManager.saveUser(appContext, updated)
-        ProfileLocalStore.saveProfile(appContext, updated)
-        if (pendingAvatarUri != null) {
-            val localAvatar = LocalMediaStore.copyAvatar(appContext, updated.userId, pendingAvatarUri) ?: pendingAvatarUri
-            ProfileLocalStore.saveAvatar(appContext, updated.userId, localAvatar)
-            val withLocalAvatar = updated.copy(avatarUrl = localAvatar.toString())
-            AppDataStore.updateUser(withLocalAvatar)
-            SessionManager.saveUser(appContext, withLocalAvatar)
+    fun updateProfile(
+        updated: User,
+        pendingAvatarUri: Uri? = null,
+        onComplete: (Result<User>) -> Unit
+    ) {
+        if (pendingAvatarUri == null) {
+            saveProfile(updated)
+            onComplete(Result.success(updated))
+            return
+        }
+
+        LocalMediaStore.persistAvatar(appContext, updated.userId, pendingAvatarUri) { result ->
+            result.onSuccess { localAvatar ->
+                val savedUser = updated.copy(avatarUrl = localAvatar.toString())
+                ProfileLocalStore.saveAvatar(appContext, updated.userId, localAvatar)
+                saveProfile(savedUser)
+                onComplete(Result.success(savedUser))
+            }.onFailure { error ->
+                onComplete(Result.failure(error))
+            }
         }
     }
 
-    fun syncCurrentUserFromStore(): User? {
-        return getCurrentUser()
+    private fun saveProfile(user: User) {
+        AppDataStore.updateUser(user)
+        SessionManager.saveUser(appContext, user)
+        ProfileLocalStore.saveProfile(appContext, user)
     }
 
-    fun getAvatarUri(userId: String): Uri? {
-        return ProfileLocalStore.avatarUri(appContext, userId)
-    }
+    fun syncCurrentUserFromStore(): User? = getCurrentUser()
 
-    fun grantAvatarRead(uri: Uri): Boolean {
-        return ProfileLocalStore.grantAvatarRead(appContext, uri)
-    }
+    fun getAvatarUri(userId: String): Uri? = ProfileLocalStore.avatarUri(appContext, userId)
 
-    fun saveAvatar(userId: String, uri: Uri) {
-        val localAvatar = LocalMediaStore.copyAvatar(appContext, userId, uri) ?: uri
-        ProfileLocalStore.saveAvatar(appContext, userId, localAvatar)
+    fun grantAvatarRead(uri: Uri): Boolean = ProfileLocalStore.grantAvatarRead(appContext, uri)
+
+    fun saveAvatar(userId: String, uri: Uri, onComplete: (Result<Uri>) -> Unit = {}) {
+        LocalMediaStore.persistAvatar(appContext, userId, uri) { result ->
+            result.onSuccess { localAvatar ->
+                ProfileLocalStore.saveAvatar(appContext, userId, localAvatar)
+                AppDataStore.registeredAccounts.firstOrNull { it.first.userId == userId }?.first?.let { user ->
+                    val updated = user.copy(avatarUrl = localAvatar.toString())
+                    AppDataStore.updateUser(updated)
+                    SessionManager.saveUser(appContext, updated)
+                }
+            }
+            onComplete(result)
+        }
     }
 
     fun clearSession() {
@@ -94,23 +111,13 @@ class SessionRepository(context: Context) {
     }
 
     companion object {
-        /**
-         * Authoritative session resolution:
-         * - Missing saved session or user no longer present in store -> None (caller clears session)
-         * - User locked in store -> Locked (caller clears session)
-         * - Active user -> uses storeUser as base and merges only allowed local profile overrides.
-         */
         internal fun resolveSession(
             savedUser: User?,
             storeUser: User?,
             applyLocalOverrides: (User) -> User = { it }
         ): SessionRestoreResult {
-            if (savedUser == null || storeUser == null) {
-                return SessionRestoreResult.None
-            }
-            if (storeUser.isLocked) {
-                return SessionRestoreResult.Locked(storeUser.fullName)
-            }
+            if (savedUser == null || storeUser == null) return SessionRestoreResult.None
+            if (storeUser.isLocked) return SessionRestoreResult.Locked(storeUser.fullName)
             val merged = applyLocalOverrides(storeUser).copy(
                 userId = storeUser.userId,
                 studentId = storeUser.studentId,

@@ -10,30 +10,21 @@ class PostRepository {
 
     val syncVersion: LiveData<Long> = AppDataStore.changeVersion
 
-    fun getAllPosts(): List<Post> {
-        return AppDataStore.posts.toList()
-    }
-    
-    fun getPostById(postId: String): Post? {
-        return AppDataStore.posts.firstOrNull { it.postId == postId }
-    }
-    
-    fun getPostsByStatus(status: String): List<Post> {
-        return AppDataStore.posts.filter { it.postStatus == status }
-    }
-    
-    fun getPostsByOwner(ownerId: String): List<Post> {
-        return AppDataStore.posts.filter { it.ownerId == ownerId }
-    }
-    
+    fun getAllPosts(): List<Post> = AppDataStore.posts.toList()
+
+    fun getPostById(postId: String): Post? = AppDataStore.posts.firstOrNull { it.postId == postId }
+
+    fun getPostsByStatus(status: String): List<Post> = AppDataStore.posts.filter { it.postStatus == status }
+
+    fun getPostsByOwner(ownerId: String): List<Post> = AppDataStore.posts.filter { it.ownerId == ownerId }
+
     fun createPost(post: Post) {
         AppDataStore.posts.add(0, post)
         AppDataStore.persist()
     }
 
-    fun createPostAndAwardPoints(post: Post, actingUserId: String): Int? {
-        return AppDataStore.createPostAndAwardPoints(post, actingUserId)
-    }
+    fun createPostAndAwardPoints(post: Post, actingUserId: String): Int? =
+        AppDataStore.createPostAndAwardPoints(post, actingUserId)
 
     fun updatePost(post: Post, actingUserId: String): Boolean {
         if (actingUserId.isBlank() || AppDataStore.isUserLocked(actingUserId)) return false
@@ -41,14 +32,12 @@ class PostRepository {
         if (index == -1) return false
         val oldPost = AppDataStore.posts[index]
         if (oldPost.ownerId != actingUserId) return false
-        if (oldPost.postStatus == PostStatus.TAKEN || oldPost.postStatus == PostStatus.EXCHANGED) {
-            return false
-        }
+        if (oldPost.postStatus == PostStatus.TAKEN || oldPost.postStatus == PostStatus.EXCHANGED) return false
+
         val normalizedCategoryId = AppDataStore.normalizeCategoryId(post.categoryId) ?: oldPost.categoryId
         val categoryItem = AppDataStore.categories.firstOrNull { it.id == normalizedCategoryId }
         val cleanImages = post.imageUrls.filter { it.isNotBlank() }.take(3)
         val coverImage = post.imageUrl.ifBlank { cleanImages.firstOrNull() ?: oldPost.imageUrl }
-        // Chỉ cho phép cập nhật các trường nội dung, bảo vệ ownerId, postStatus, requestCount, createdAt
         val updated = oldPost.copy(
             title = post.title.trim(),
             description = post.description.trim(),
@@ -66,60 +55,48 @@ class PostRepository {
         return true
     }
 
-    fun uploadPostImages(postId: String, rawUris: List<String>, onComplete: (List<String>) -> Unit) {
+    fun uploadPostImages(
+        postId: String,
+        rawUris: List<String>,
+        onComplete: (Result<List<String>>) -> Unit
+    ) {
         LocalMediaStore.persistPostImages(postId, rawUris, onComplete)
     }
 
-    fun deletePost(postId: String, actingUserId: String): Boolean {
-        return AppDataStore.deletePostByOwner(postId, actingUserId)
-    }
+    fun deletePost(postId: String, actingUserId: String): Boolean =
+        AppDataStore.deletePostByOwner(postId, actingUserId)
 
-    fun hidePost(postId: String, actingUserId: String): Boolean {
-        return AppDataStore.hidePostByOwner(postId, actingUserId)
-    }
+    fun hidePost(postId: String, actingUserId: String): Boolean =
+        AppDataStore.hidePostByOwner(postId, actingUserId)
 
-    fun restorePost(postId: String, actingUserId: String): Boolean {
-        return AppDataStore.restorePostByOwner(postId, actingUserId)
-    }
+    fun restorePost(postId: String, actingUserId: String): Boolean =
+        AppDataStore.restorePostByOwner(postId, actingUserId)
 
-    fun toggleFavorite(userId: String, postId: String): Boolean {
-        return AppDataStore.toggleFavorite(userId, postId)
-    }
+    fun toggleFavorite(userId: String, postId: String): Boolean =
+        AppDataStore.toggleFavorite(userId, postId)
 
-    fun addFavorite(userId: String, postId: String) {
-        AppDataStore.addFavorite(userId, postId)
-    }
+    fun addFavorite(userId: String, postId: String) = AppDataStore.addFavorite(userId, postId)
 
-    fun removeFavorite(userId: String, postId: String) {
-        AppDataStore.removeFavorite(userId, postId)
-    }
+    fun removeFavorite(userId: String, postId: String) = AppDataStore.removeFavorite(userId, postId)
 
-    fun isFavorite(userId: String, postId: String): Boolean {
-        return AppDataStore.isFavorite(userId, postId)
-    }
+    fun isFavorite(userId: String, postId: String): Boolean = AppDataStore.isFavorite(userId, postId)
 
     fun getFavoritePosts(userId: String): List<Post> {
         val favIds = AppDataStore.getFavoritePostIds(userId)
         return AppDataStore.posts.filter { favIds.contains(it.postId) }
     }
 
-    fun normalizeCategoryId(categoryId: String?): String? {
-        return AppDataStore.normalizeCategoryId(categoryId)
-    }
-    
-    fun adminToggleHidePost(postId: String, actingAdminId: String): Post? {
-        return AppDataStore.adminToggleHidePost(postId, actingAdminId)
-    }
+    fun normalizeCategoryId(categoryId: String?): String? = AppDataStore.normalizeCategoryId(categoryId)
 
-    fun adminApprovePost(postId: String, actingAdminId: String): Boolean {
-        return AppDataStore.adminApprovePost(postId, actingAdminId)
-    }
+    fun adminToggleHidePost(postId: String, actingAdminId: String): Post? =
+        AppDataStore.adminToggleHidePost(postId, actingAdminId)
 
-    fun adminDeletePost(postId: String, actingAdminId: String): Boolean {
-        return AppDataStore.adminDeletePost(postId, actingAdminId)
-    }
-    
-    fun getAllCategories(): List<com.example.baocaocuoiky.data.local.CategoryItem> {
-        return AppDataStore.categories.toList()
-    }
+    fun adminApprovePost(postId: String, actingAdminId: String): Boolean =
+        AppDataStore.adminApprovePost(postId, actingAdminId)
+
+    fun adminDeletePost(postId: String, actingAdminId: String): Boolean =
+        AppDataStore.adminDeletePost(postId, actingAdminId)
+
+    fun getAllCategories(): List<com.example.baocaocuoiky.data.local.CategoryItem> =
+        AppDataStore.categories.toList()
 }

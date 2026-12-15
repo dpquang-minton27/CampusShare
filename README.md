@@ -16,9 +16,9 @@ AppDataStore lưu snapshot vào SQLite riêng của ứng dụng (SQLiteOpenHelp
 - Hồ sơ, vai trò, trạng thái khóa và điểm thưởng.
 - Mật khẩu PBKDF2-HMAC-SHA1 với salt ngẫu nhiên.
 - Bài đăng, yêu cầu trao đổi, danh mục và yêu thích.
-- Bản sao lưu snapshot trước đó để phục hồi khi dữ liệu chính không đọc được.
+- Bản sao lưu snapshot trước đó để phục hồi khi payload hiện tại không đọc được.
 
-Ảnh người dùng chọn được sao chép vào `filesDir/media/` để không phụ thuộc quyền URI tạm thời của Photo Picker.
+Ảnh người dùng chọn được sao chép bất đồng bộ vào `filesDir/media/` trước khi ghi URI vào SQLite. Nếu sao chép thất bại, thao tác lưu bị từ chối thay vì lưu URI tạm thời.
 
 ## 2. Cách chạy
 
@@ -50,6 +50,7 @@ Windows PowerShell:
 ```powershell
 .\gradlew.bat :app:assembleDebug
 .\gradlew.bat :app:testDebugUnitTest
+.\gradlew.bat :app:connectedDebugAndroidTest # cần emulator/thiết bị đang chạy
 .\gradlew.bat :app:lintDebug
 .\gradlew.bat :app:bundleDebug
 ```
@@ -58,9 +59,10 @@ Windows PowerShell:
 - APK: `app/build/outputs/apk/debug/app-debug.apk`
 - AAB: `app/build/outputs/bundle/debug/app-debug.aab`
 - Unit Test: `app/build/reports/tests/testDebugUnitTest/`
+- Instrumentation Test: `app/build/reports/androidTests/connected/debug/`
 - Lint: `app/build/reports/lint-results-debug.html`
 
-GitHub Actions trên nhánh audit chạy build APK, Unit Test, Lint và AAB. Chỉ ghi PASS khi workflow của đúng commit phát hành hoàn tất thành công.
+GitHub Actions trên nhánh audit chạy build APK/AAB, Unit Test, SQLite instrumentation test trên Android Emulator và Lint. Chỉ ghi PASS khi workflow của đúng commit phát hành hoàn tất thành công.
 
 ## 5. Kiểm thử thủ công
 
@@ -80,7 +82,7 @@ GitHub Actions trên nhánh audit chạy build APK, Unit Test, Lint và AAB. Ch�
 - Không đồng bộ giữa nhiều thiết bị.
 - Không có Firebase Authentication, Firestore hoặc Cloud Storage. Mã OTP đặt lại mật khẩu hiện được mô phỏng cục bộ và hiển thị trong Toast để kiểm thử; không gửi email thật.
 - Ảnh URL HTTPS từ dữ liệu mẫu có thể không tải khi ngoại tuyến; ảnh người dùng mới chọn được lưu cục bộ.
-- SharedPreferences phù hợp quy mô đồ án/demo offline, không thay thế backend hoặc CSDL production nhiều người dùng.
+- SQLite snapshot phù hợp quy mô đồ án/demo offline, không thay thế Room/backend hoặc CSDL production nhiều người dùng. SharedPreferences chỉ giữ phiên đăng nhập và một số ghi đè hồ sơ nhỏ.
 - Mật khẩu được băm, nhưng dữ liệu hồ sơ khác vẫn nằm trong sandbox riêng của ứng dụng; đây không phải mã hóa toàn bộ CSDL.
 - Gỡ cài đặt hoặc xóa dữ liệu ứng dụng sẽ xóa dữ liệu Local.
 

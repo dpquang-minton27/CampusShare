@@ -30,8 +30,6 @@ class EditProfileActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // Consistent edge-to-edge behavior on Android 15+ and older Android versions.
-        // The ScrollView handles system-bar and keyboard insets exactly once.
         WindowCompat.setDecorFitsSystemWindows(window, false)
         WindowInsetsControllerCompat(window, window.decorView).apply {
             isAppearanceLightStatusBars = true
@@ -40,13 +38,10 @@ class EditProfileActivity : AppCompatActivity() {
         binding = ActivityEditProfileBinding.inflate(layoutInflater)
         setContentView(binding.root)
         configureKeyboardAwareScrolling()
-        // Avoid opening the keyboard immediately when entering the profile editor.
         binding.scrollEditProfile.requestFocus()
 
         binding.btnBack.setOnClickListener { finish() }
-        binding.layoutAvatar.setOnClickListener {
-            pickAvatarLauncher.launch(arrayOf("image/*"))
-        }
+        binding.layoutAvatar.setOnClickListener { pickAvatarLauncher.launch(arrayOf("image/*")) }
 
         viewModel.currentUser.observe(this) { current ->
             if (current == null) {
@@ -98,6 +93,9 @@ class EditProfileActivity : AppCompatActivity() {
                     Toast.makeText(this, result.message, Toast.LENGTH_LONG).show()
                     finish()
                 }
+                is UpdateProfileResult.StorageError -> {
+                    Toast.makeText(this, result.message, Toast.LENGTH_LONG).show()
+                }
             }
         }
 
@@ -112,14 +110,6 @@ class EditProfileActivity : AppCompatActivity() {
         viewModel.loadCurrentUser()
     }
 
-    /**
-     * Do not scale or compress the form when the IME opens. Instead, reserve
-     * keyboard space as ScrollView padding so even the Save button can be
-     * scrolled fully above the on-screen keyboard.
-     *
-     * ScrollView in XML has fitsSystemWindows=false to prevent applying
-     * status/navigation insets a second time.
-     */
     private fun configureKeyboardAwareScrolling() {
         val scroll = binding.scrollEditProfile
         val baseLeft = scroll.paddingLeft
@@ -129,8 +119,7 @@ class EditProfileActivity : AppCompatActivity() {
 
         ViewCompat.setOnApplyWindowInsetsListener(scroll) { view, insets ->
             val safe = insets.getInsets(
-                WindowInsetsCompat.Type.systemBars() or
-                    WindowInsetsCompat.Type.displayCutout()
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
             )
             val keyboard = insets.getInsets(WindowInsetsCompat.Type.ime())
             view.updatePadding(
@@ -139,7 +128,6 @@ class EditProfileActivity : AppCompatActivity() {
                 right = baseRight + safe.right,
                 bottom = baseBottom + maxOf(safe.bottom, keyboard.bottom)
             )
-            // Keep insets available for the Android view hierarchy.
             insets
         }
         ViewCompat.requestApplyInsets(scroll)
