@@ -5,6 +5,7 @@ import com.example.baocaocuoiky.BuildConfig
 import android.util.Log
 import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.FirebaseAuthUserCollisionException
 
 object FirebaseAuthService {
 
@@ -93,7 +94,14 @@ object FirebaseAuthService {
             }
             .addOnFailureListener { e ->
                 Log.w(TAG, "Firebase register thất bại", e)
-                onComplete(false, e.message)
+                val message = if (e is FirebaseAuthUserCollisionException) {
+                    "Email đã tồn tại trong Firebase Authentication. " +
+                        "Hãy đăng nhập hoặc chọn Quên mật khẩu; " +
+                        "xóa hồ sơ trong Firestore không xóa tài khoản đăng nhập."
+                } else {
+                    e.message ?: "Không thể tạo tài khoản Firebase"
+                }
+                onComplete(false, message)
             }
     }
 

@@ -14,6 +14,7 @@ import com.example.baocaocuoiky.data.model.RequestStatus
 import com.example.baocaocuoiky.data.model.User
 import com.google.firebase.FirebaseApp
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.FirebaseFirestoreSettings
 import com.google.firebase.firestore.ListenerRegistration
 import com.google.firebase.firestore.PersistentCacheSettings
@@ -285,32 +286,19 @@ object FirebaseSyncManager {
         }
         val studentIdRef = db.collection(COL_STUDENT_IDS).document(user.studentId)
 
-        db.runTransaction { transaction ->
+        // Không cần đọc users/{uid} chưa tồn tại. Ghi atomically ba hồ sơ
+        // và để Firestore Rules kiểm tra quyền tạo + studentId duy nhất.
+        // Điều này cũng tránh bị chặn bởi Rules cũ không cho đọc hồ sơ mới.
+        val batch = db.batch()
+        batch.set(userRef, userToMap(user))
+        batch.set(publicProfileRef, publicProfileToMap(user))
+        batch.set(studentIdRef, mapOf(
+            "studentId" to user.studentId,
+            "userId" to uid,
+            "createdAt" to System.currentTimeMillis()
+        ))
 
-            val existing = transaction.get(userRef)
-
-            check(!existing.exists()) {
-                "Hồ sơ đã tồn tại"
-            }
-
-            transaction.set(
-                userRef,
-                userToMap(user)
-            )
-            transaction.set(
-                publicProfileRef,
-                publicProfileToMap(user)
-            )
-            // Create-only rule on studentIds rejects duplicate student IDs, even across devices.
-            transaction.set(studentIdRef, mapOf(
-                "studentId" to user.studentId,
-                "userId" to uid,
-                "createdAt" to System.currentTimeMillis()
-            ))
-
-            Unit
-
-        }.addOnSuccessListener {
+        batch.commit().addOnSuccessListener {
 
             if (FirebaseAuthService.getCurrentUid() == uid) {
                 AppDataStore.cacheRemoteUser(user)
@@ -322,7 +310,17 @@ object FirebaseSyncManager {
 
             Log.e(TAG, "Không thể tạo hồ sơ User", e)
 
-            onComplete(false, e.message)
+            val message = if (
+                e is FirebaseFirestoreException &&
+                e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED
+            ) {
+                "Firestore từ chối tạo hồ sơ. Hãy kiểm tra Security Rules đã triển khai " +
+                    "và studentIds/${user.studentId} có bị giữ bởi UID cũ hay không. " +
+                    "Chỉ quản trị viên mới được dọn bản ghi đăng ký thử nghiệm."
+            } else {
+                e.message ?: "Không thể tạo hồ sơ Firestore"
+            }
+            onComplete(false, message)
         }
     }
 

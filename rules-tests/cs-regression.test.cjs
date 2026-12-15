@@ -5,7 +5,7 @@ const test = require('node:test');
 const fs = require('node:fs');
 const path = require('node:path');
 const { initializeTestEnvironment, assertFails, assertSucceeds } = require('@firebase/rules-unit-testing');
-const { doc, getDoc, setDoc, updateDoc, runTransaction, increment } = require('firebase/firestore');
+const { doc, getDoc, setDoc, updateDoc, runTransaction, increment, writeBatch } = require('firebase/firestore');
 
 const self = uid => ({
   userId:uid, email:`${uid}@sv.ute.udn.vn`, fullName:'Student '+uid,
@@ -113,4 +113,57 @@ test('CS patch: student ID uniqueness and direct-write restrictions', async () =
     const stored = await getDoc(doc(u1,'studentIds','2415141122119'));
     if (stored.data().userId !== 'reg1') throw new Error('student ID was overwritten');
   } finally { await env.cleanup(); }
+});
+
+test('Registration: unverified student may create one atomic profile; duplicate studentId is rejected', async () => {
+  const rules = fs.readFileSync(path.resolve(__dirname, '../docs/firebase/firestore.rules'), 'utf8');
+  const env = await initializeTestEnvironment({
+    projectId: 'demo-campusshare-register-unverified',
+    firestore: { rules, host: '127.0.0.1', port: 8080 }
+  });
+  try {
+    const studentId = '2499999999999';
+    const email = studentId + '@sv.ute.udn.vn';
+    const uid = 'newStudent';
+    const student = env.authenticatedContext(uid, {
+      email, email_verified: false
+    }).firestore();
+    const now = Date.now();
+    const user = {
+      userId: uid, fullName: 'Test Student', studentId,
+      className: '24KTPM01', email, phone: '0900000000',
+      zaloPhone: '0900000000', avatarUrl: '',
+      greenPoints: 50, role: 'STUDENT', isLocked: false, updatedAt: now
+    };
+    const batch = writeBatch(student);
+    batch.set(doc(student, 'users', uid), user);
+    batch.set(doc(student, 'publicProfiles', uid), {
+      userId: uid, fullName: user.fullName, className: user.className,
+      avatarUrl: '', greenPoints: 50, updatedAt: now
+    });
+    batch.set(doc(student, 'studentIds', studentId), {
+      studentId, userId: uid, createdAt: now
+    });
+    await assertSucceeds(batch.commit());
+    await assertSucceeds(getDoc(doc(student, 'users', uid)));
+
+    // A second authenticated account must not overwrite the unique ID.
+    const another = env.authenticatedContext('anotherStudent', {
+      email: 'alias-test@sv.ute.udn.vn', email_verified: false
+    }).firestore();
+    const duplicate = writeBatch(another);
+    duplicate.set(doc(another, 'users', 'anotherStudent'), {
+      ...user, userId: 'anotherStudent', email: 'alias-test@sv.ute.udn.vn'
+    });
+    duplicate.set(doc(another, 'publicProfiles', 'anotherStudent'), {
+      userId: 'anotherStudent', fullName: 'Test Student',
+      className: '24KTPM01', avatarUrl: '', greenPoints: 50, updatedAt: now
+    });
+    duplicate.set(doc(another, 'studentIds', studentId), {
+      studentId, userId: 'anotherStudent', createdAt: now
+    });
+    await assertFails(duplicate.commit());
+  } finally {
+    await env.cleanup();
+  }
 });

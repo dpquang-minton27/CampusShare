@@ -47,3 +47,28 @@ Nếu không có `app/google-services.json`, build mặc định sẽ **thất b
 ```
 
 **Bắt buộc triển khai Rules trước khi kiểm thử:** `firebase deploy --only firestore:rules,firestore:indexes,storage` trên project thử nghiệm. Đăng ký mới phải tạo đồng thời `users`, `publicProfiles`, `studentIds`. Ảnh Storage được tải về qua URL có token: Rules Storage không thu hồi quyền truy cập của người đã biết URL. Đối với yêu cầu bảo mật ảnh ẩn tuyệt đối, cần thay bằng tải ảnh qua Firebase Storage SDK hoặc backend cấp quyền truy cập ngắn hạn.
+
+## 4. Khắc phục đăng ký lỗi PERMISSION_DENIED (không mở Rules công khai)
+
+Đăng ký trên Android tạo tài khoản Firebase Authentication trước, sau đó dùng **một Firestore write batch** để tạo đồng thời `users/{uid}`, `publicProfiles/{uid}` và `studentIds/{MSSV}`. Các Rules trong repo cho phép thao tác này **trước khi email được xác minh**, nhưng chỉ đối với UID của chính người đăng ký, email sinh viên và MSSV hợp lệ. Không sửa Rules thành `allow read, write: if true`.
+
+Nếu ứng dụng báo `PERMISSION_DENIED: Missing or insufficient permissions`:
+
+1. Kiểm tra dự án Firebase đang mở có ID `campusshare-ute`, trùng với `app/google-services.json`. Trong **Firestore Database → Rules**, đối chiếu với `docs/firebase/firestore.rules`. Code trên GitHub **không tự triển khai Rules**. Sau khi chạy bộ Emulator Rules tests, triển khai đúng dự án:
+   ```powershell
+   firebase login
+   firebase deploy --project campusshare-ute --only firestore:rules
+   ```
+   Hoặc dán chính xác nội dung Rules từ repo vào Firebase Console và chọn **Publish**.
+2. Trong **Authentication → Users**, tìm email đang thử. Nếu đã tồn tại, hãy **đăng nhập / quên mật khẩu** thay vì tiếp tục đăng ký lại. Xóa document Firestore không xóa tài khoản Authentication. Chỉ xóa tài khoản Auth nếu đây là tài khoản thử nghiệm do bạn sở hữu và thật sự muốn tạo lại.
+3. Nếu đã chủ động xóa tài khoản thử nghiệm, kiểm tra **Firestore Database → Data → studentIds → {MSSV}**. Chỉ khi xác minh bản ghi giữ chỗ này thuộc UID cũ đã xóa, quản trị viên mới xóa **đúng một reservation đó**. Không xóa toàn bộ collection `studentIds` vì nó bảo vệ MSSV của những người dùng khác. Cũng kiểm tra `users/{uid}` và `publicProfiles/{uid}` cũ nếu thực hiện quy trình reset test.
+4. Kiểm tra **Logcat** với tag `FirebaseSyncManager` nếu vẫn thất bại. `PERMISSION_DENIED` cũng có thể xuất hiện vì Rules đang triển khai khác với Rules trong repo; thông báo trên Android không thể xác định chính xác nhánh Rules bị từ chối.
+
+Kiểm thử trước khi deploy trên **Firestore Emulator**:
+
+```powershell
+npm --prefix rules-tests install
+firebase emulators:exec --project demo-campusshare-p0-test --only firestore "npm --prefix rules-tests test"
+```
+
+Lưu ý: GitHub code/Rules sửa xong không thay đổi dữ liệu Authentication/Firestore đã tồn tại và không tự phát hành Rules lên Firebase Console.
