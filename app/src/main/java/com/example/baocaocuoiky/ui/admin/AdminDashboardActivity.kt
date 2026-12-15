@@ -18,7 +18,8 @@ import com.example.baocaocuoiky.data.model.Post
 import com.example.baocaocuoiky.databinding.ActivityAdminDashboardBinding
 import com.example.baocaocuoiky.databinding.DialogAdminRejectBinding
 import com.example.baocaocuoiky.ui.auth.LoginActivity
-
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 class AdminDashboardActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityAdminDashboardBinding
@@ -33,6 +34,25 @@ class AdminDashboardActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         binding = ActivityAdminDashboardBinding.inflate(layoutInflater)
         setContentView(binding.root)
+
+
+        ViewCompat.setOnApplyWindowInsetsListener(binding.root) { view, insets ->
+            val safeInsets = insets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or
+                        WindowInsetsCompat.Type.displayCutout()
+            )
+
+            view.setPadding(
+                safeInsets.left,
+                safeInsets.top,
+                safeInsets.right,
+                safeInsets.bottom
+            )
+
+            insets
+        }
+
+        ViewCompat.requestApplyInsets(binding.root)
 
         // Setup observers
         viewModel.stats.observe(this) { stats ->
