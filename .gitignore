@@ -1,6 +1,7 @@
 *.iml
 .gradle
 /local.properties
+.idea/
 /.idea/caches
 /.idea/libraries
 /.idea/modules.xml
@@ -13,3 +14,15 @@
 .externalNativeBuild
 .cxx
 local.properties
+
+# Local-only build diagnostics and previous patch backups
+*.before-firebase-*.bak
+build*.log
+build*.txt
+
+# CampusShare local patch backups
+.campusshare_patch_backup/
+/CampusShare_fix_*.patch
+/CampusShare_CS01-CS16_*.patch
+/.idea/appInsightsSettings.xml
+*.patch

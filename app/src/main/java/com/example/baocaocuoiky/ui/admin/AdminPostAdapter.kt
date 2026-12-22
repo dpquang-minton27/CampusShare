@@ -9,14 +9,13 @@ import androidx.core.content.ContextCompat
 import androidx.recyclerview.widget.RecyclerView
 import com.bumptech.glide.Glide
 import com.example.baocaocuoiky.R
-import com.example.baocaocuoiky.data.local.AppDataStore
 import com.example.baocaocuoiky.data.model.Post
 import com.example.baocaocuoiky.data.model.PostStatus
 import com.example.baocaocuoiky.data.model.PostType
 import com.example.baocaocuoiky.databinding.ItemAdminPostBinding
 
 class AdminPostAdapter(
-    private var items: List<Post>,
+    private var items: List<AdminPostRow>,
     private val onOpenDetail: (Post) -> Unit,
     private val onApprove: (Post) -> Unit,
     private val onDelete: (Post) -> Unit
@@ -29,14 +28,14 @@ class AdminPostAdapter(
     }
 
     override fun onBindViewHolder(holder: Holder, position: Int) {
-        val post = items[position]
+        val row = items[position]
+        val post = row.post
         val ctx = holder.itemView.context
-        val owner = AppDataStore.registeredAccounts.firstOrNull { it.first.userId == post.ownerId }?.first
 
         with(holder.binding) {
             tvTitle.text = post.title
-            tvOwnerInfo.text = if (owner != null) {
-                "${post.ownerName} • ${owner.studentId}"
+            tvOwnerInfo.text = if (!row.ownerStudentId.isNullOrBlank()) {
+                "${post.ownerName} • ${row.ownerStudentId}"
             } else {
                 post.ownerName
             }
@@ -80,7 +79,7 @@ class AdminPostAdapter(
 
     override fun getItemCount(): Int = items.size
 
-    fun updateData(newItems: List<Post>) {
+    fun updateData(newItems: List<AdminPostRow>) {
         items = newItems
         notifyDataSetChanged()
     }

@@ -5,16 +5,13 @@ import android.view.View
 import android.widget.Toast
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
 import androidx.appcompat.app.AppCompatActivity
 import com.bumptech.glide.Glide
 import com.example.baocaocuoiky.R
-import com.example.baocaocuoiky.data.local.AppDataStore
-import com.example.baocaocuoiky.data.local.SessionManager
-import com.example.baocaocuoiky.data.model.Post
-import com.example.baocaocuoiky.data.model.PostStatus
+import com.example.baocaocuoiky.ui.common.KeyboardInsetsHelper
 import com.example.baocaocuoiky.data.model.PostType
 import com.example.baocaocuoiky.databinding.ActivityCreatePostBinding
-import java.util.UUID
 
 /**
  * Create/Edit Post aligned to Figma 06_Create_Post_Screen (16:140).
@@ -24,6 +21,7 @@ import java.util.UUID
 class CreatePostActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityCreatePostBinding
+    private val viewModel: CreatePostViewModel by viewModels()
     private var selectedImageUris: MutableList<String> = mutableListOf()
     private var conditionValue: Int = 85
     private var editingPostId: String? = null
@@ -32,7 +30,13 @@ class CreatePostActivity : AppCompatActivity() {
         ActivityResultContracts.PickMultipleVisualMedia(3)
     ) { uris ->
         if (uris.isNotEmpty()) {
-            selectedImageUris = uris.take(3).map { it.toString() }.toMutableList()
+            selectedImageUris = uris.take(3).map { uri ->
+                runCatching {
+                    contentResolver.takePersistableUriPermission(
+                        uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                uri.toString()
+            }.toMutableList()
             refreshImagePreviews()
         }
     }
@@ -41,6 +45,42 @@ class CreatePostActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         binding = ActivityCreatePostBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        selectedImageUris = savedInstanceState?.getStringArrayList("cs_create_images")
+            ?.toMutableList() ?: mutableListOf()
+        conditionValue = savedInstanceState?.getInt("cs_create_condition", 85) ?: 85
+        KeyboardInsetsHelper.apply(window, binding.root)
+
+        editingPostId = intent.getStringExtra("EXTRA_POST_ID")
+        
+        // Setup observers
+        viewModel.editingPost.observe(this) { post ->
+            // Do not overwrite unsaved form fields restored by Android after rotation.
+            if (savedInstanceState == null) post?.let { loadExistingPostUI(it) }
+        }
+        
+        viewModel.createResult.observe(this) { result ->
+            when (result) {
+                is CreatePostResult.Success -> {
+                    val msg = if (editingPostId == null) "Đã gửi bài, chờ Admin phê duyệt! +10 Điểm Sống Xanh" else "Đã lưu thay đổi, bài cần Admin duyệt lại!"
+                    Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+                    finish()
+                }
+                is CreatePostResult.ValidationError -> {
+                    when (result.field) {
+                        "title" -> binding.edtTitle.error = result.message
+                        "location" -> binding.edtLocation.error = result.message
+                        "description" -> binding.edtDescription.error = result.message
+                        "exchangeNote" -> binding.edtExchangeNote.error = result.message
+                    }
+                }
+                is CreatePostResult.Error -> {
+                    Toast.makeText(this, result.message, Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+        
+        // Load post if editing
+        viewModel.loadPost(editingPostId)
 
         binding.btnBack.setOnClickListener { finish() }
         binding.layoutPhotoPicker.setOnClickListener {
@@ -62,6 +102,7 @@ class CreatePostActivity : AppCompatActivity() {
             refreshGiveAwayCheck()
         }
         refreshGiveAwayCheck()
+        if (savedInstanceState != null) refreshImagePreviews()
 
         binding.sliderPostCondition.addOnChangeListener { _, value, _ ->
             conditionValue = value.toInt()
@@ -69,9 +110,9 @@ class CreatePostActivity : AppCompatActivity() {
         }
         updateConditionLabel()
 
-        editingPostId = intent.getStringExtra("EXTRA_POST_ID")
-        editingPostId?.let(::loadExistingPost)
-
+        viewModel.isSubmitting.observe(this) { submitting ->
+            binding.btnSubmitPost.isEnabled = !submitting
+        }
         binding.btnSubmitPost.setOnClickListener { savePost() }
     }
 
@@ -111,8 +152,7 @@ class CreatePostActivity : AppCompatActivity() {
         }
     }
 
-    private fun loadExistingPost(postId: String) {
-        val post = AppDataStore.posts.firstOrNull { it.postId == postId } ?: return
+    private fun loadExistingPostUI(post: com.example.baocaocuoiky.data.model.Post) {
         binding.tvToolbarTitle.text = "CHỈNH SỬA BÀI ĐĂNG"
         binding.btnSubmitPost.text = "LƯU THAY ĐỔI"
         binding.edtTitle.setText(post.title)
@@ -149,28 +189,6 @@ class CreatePostActivity : AppCompatActivity() {
     }
 
     private fun savePost() {
-        val currentUser = SessionManager.getCurrentUser(this) ?: run {
-            Toast.makeText(this, "Vui lòng đăng nhập để đăng tin.", Toast.LENGTH_SHORT).show()
-            return
-        }
-        val title = binding.edtTitle.text.toString().trim()
-        val location = binding.edtLocation.text.toString().trim()
-        val description = binding.edtDescription.text.toString().trim()
-
-        if (title.length < 3) {
-            binding.edtTitle.error = "Tên món đồ phải từ 3 ký tự!"
-            return
-        }
-        if (location.isBlank()) {
-            binding.edtLocation.error = "Nhập địa điểm giao nhận!"
-            return
-        }
-        if (description.length < 5) {
-            binding.edtDescription.error = "Mô tả tối thiểu 5 ký tự!"
-            return
-        }
-
-        // Retain the existing IDs consumed by Home and Search to avoid breaking filters.
         val (catId, catName) = when (binding.chipGroupPostCat.checkedChipId) {
             R.id.chipPostTech -> "tech" to "Thiết bị điện tử"
             R.id.chipPostDorm -> "dorm" to "Đồ dùng KTX"
@@ -180,61 +198,27 @@ class CreatePostActivity : AppCompatActivity() {
 
         val isExchange = binding.chipGroupPostType.checkedRadioButtonId == R.id.chipPostExchange
         val postType = if (isExchange) PostType.EXCHANGE else PostType.GIVE_AWAY
-        val exchangeNote = binding.edtExchangeNote.text.toString().trim()
-        if (isExchange && exchangeNote.isBlank()) {
-            binding.edtExchangeNote.error = "Hãy nhập món đồ bạn muốn đổi!"
-            return
-        }
 
-        // Current prototype uses an image URL or on-device URI; no cloud storage exists.
         val images = selectedImageUris.take(3).ifEmpty { listOf(DEFAULT_SAMPLE_IMAGE) }
-        val coverImage = images.first()
 
-        if (editingPostId == null) {
-            val newPost = Post(
-                postId = "p_${UUID.randomUUID().toString().take(6)}",
-                ownerId = currentUser.userId,
-                ownerName = currentUser.fullName,
-                ownerClass = currentUser.className,
-                ownerPhone = currentUser.phone,
-                categoryId = catId,
-                categoryName = catName,
-                title = title,
-                description = description,
-                conditionPercent = conditionValue,
-                pickupLocation = location,
-                imageUrl = coverImage,
-                imageUrls = images,
-                postType = postType,
-                postStatus = PostStatus.AVAILABLE,
-                exchangeNote = exchangeNote
-            )
-            AppDataStore.posts.add(0, newPost)
+        viewModel.createOrUpdatePost(
+            editingPostId = editingPostId,
+            title = binding.edtTitle.text.toString(),
+            location = binding.edtLocation.text.toString(),
+            description = binding.edtDescription.text.toString(),
+            categoryId = catId,
+            categoryName = catName,
+            postType = postType,
+            exchangeNote = binding.edtExchangeNote.text.toString(),
+            conditionValue = conditionValue,
+            imageUrls = images
+        )
+    }
 
-            val updatedUser = currentUser.copy(greenPoints = currentUser.greenPoints + 10)
-            AppDataStore.updateUser(updatedUser)
-            SessionManager.saveUser(this, updatedUser)
-            Toast.makeText(this, "Đăng tin thành công! +10 Điểm Sống Xanh", Toast.LENGTH_SHORT).show()
-        } else {
-            val index = AppDataStore.posts.indexOfFirst { it.postId == editingPostId }
-            if (index != -1) {
-                val old = AppDataStore.posts[index]
-                AppDataStore.posts[index] = old.copy(
-                    categoryId = catId,
-                    categoryName = catName,
-                    title = title,
-                    description = description,
-                    conditionPercent = conditionValue,
-                    pickupLocation = location,
-                    imageUrl = coverImage,
-                    imageUrls = images,
-                    postType = postType,
-                    exchangeNote = exchangeNote
-                )
-                Toast.makeText(this, "Đã cập nhật bài đăng!", Toast.LENGTH_SHORT).show()
-            }
-        }
-        finish()
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putStringArrayList("cs_create_images", ArrayList(selectedImageUris))
+        outState.putInt("cs_create_condition", conditionValue)
+        super.onSaveInstanceState(outState)
     }
 
     private companion object {

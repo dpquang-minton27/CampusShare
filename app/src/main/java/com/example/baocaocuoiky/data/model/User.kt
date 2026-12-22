@@ -10,5 +10,6 @@ data class User(
     val zaloPhone: String = "",
     val greenPoints: Int = 100,       // Điểm Sống Xanh
     val role: String = "STUDENT",     // "STUDENT" hoặc "ADMIN"
-    val isLocked: Boolean = false
+    val isLocked: Boolean = false,
+    val avatarUrl: String = ""
 )

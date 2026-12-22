@@ -5,10 +5,9 @@ import android.content.Intent
 import android.os.Bundle
 import android.view.View
 import android.widget.Toast
+import androidx.activity.viewModels
 import androidx.appcompat.app.AppCompatActivity
 import androidx.recyclerview.widget.LinearLayoutManager
-import com.example.baocaocuoiky.data.local.AppDataStore
-import com.example.baocaocuoiky.data.local.SessionManager
 import com.example.baocaocuoiky.data.model.ExchangeRequest
 import com.example.baocaocuoiky.databinding.ActivityRequestsBinding
 import com.google.android.material.tabs.TabLayout
@@ -16,6 +15,7 @@ import com.google.android.material.tabs.TabLayout
 class RequestsActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityRequestsBinding
+    private val viewModel: RequestsViewModel by viewModels()
     private lateinit var adapter: RequestAdapter
     private var currentTab = 0
 
@@ -24,7 +24,7 @@ class RequestsActivity : AppCompatActivity() {
         binding = ActivityRequestsBinding.inflate(layoutInflater)
         setContentView(binding.root)
 
-        val uid = SessionManager.getCurrentUser(this)?.userId ?: run {
+        val uid = viewModel.getCurrentUserId() ?: run {
             finish()
             return
         }
@@ -39,22 +39,62 @@ class RequestsActivity : AppCompatActivity() {
                     putExtra("EXTRA_POST_ID", req.postId)
                 })
             },
-            onAccept = { req -> confirmAccept(req, uid) },
+            onAccept = { req -> confirmAccept(req) },
             onReject = { req ->
-                AppDataStore.rejectRequest(req.requestId)
-                Toast.makeText(this, "Đã từ chối yêu cầu", Toast.LENGTH_SHORT).show()
-                loadRequests(uid)
+                viewModel.rejectRequest(req.requestId, "Chủ bài đăng đã từ chối")
             },
             onCancel = { req ->
-                AppDataStore.cancelRequest(req.requestId)
-                Toast.makeText(this, "Đã hủy yêu cầu", Toast.LENGTH_SHORT).show()
-                loadRequests(uid)
+                viewModel.cancelRequest(req.requestId)
             },
-            onContact = { req -> ContactBottomSheet.show(this, req, uid) }
+            onContact = { req ->
+                val contact = viewModel.getAuthorizedContact(req.requestId)
+                if (contact != null) {
+                    ContactBottomSheet.show(this, contact)
+                } else {
+                    Toast.makeText(this, "Bạn không có quyền xem thông tin liên hệ này.", Toast.LENGTH_SHORT).show()
+                }
+            }
         )
 
         binding.rvRequests.layoutManager = LinearLayoutManager(this)
         binding.rvRequests.adapter = adapter
+
+        // Observe ViewModel
+        viewModel.sentRequests.observe(this) { requests ->
+            if (currentTab == 0) {
+                adapter.updateData(requests, false)
+                binding.tvEmptyRequests.visibility = if (requests.isEmpty()) View.VISIBLE else View.GONE
+            }
+        }
+
+        viewModel.receivedRequests.observe(this) { requests ->
+            if (currentTab == 1) {
+                adapter.updateData(requests, true)
+                binding.tvEmptyRequests.visibility = if (requests.isEmpty()) View.VISIBLE else View.GONE
+            }
+        }
+        viewModel.syncVersion.observe(this) {
+            viewModel.loadRequests(currentTab == 1)
+        }
+
+        viewModel.actionResult.observe(this) { result ->
+            result ?: return@observe
+            when (result) {
+                is RequestActionResult.AcceptSuccess -> {
+                    Toast.makeText(this, "Đã chốt giao dịch! +20 Điểm Sống Xanh", Toast.LENGTH_LONG).show()
+                }
+                RequestActionResult.RejectSuccess -> {
+                    Toast.makeText(this, "Đã từ chối yêu cầu", Toast.LENGTH_SHORT).show()
+                }
+                RequestActionResult.CancelSuccess -> {
+                    Toast.makeText(this, "Đã hủy yêu cầu", Toast.LENGTH_SHORT).show()
+                }
+                is RequestActionResult.Failure -> {
+                    Toast.makeText(this, result.message, Toast.LENGTH_SHORT).show()
+                }
+            }
+            viewModel.clearActionResult()
+        }
 
         currentTab = intent.getIntExtra("EXTRA_INITIAL_TAB", 0)
         binding.tabLayoutRequests.getTabAt(currentTab)?.select()
@@ -62,41 +102,27 @@ class RequestsActivity : AppCompatActivity() {
         binding.tabLayoutRequests.addOnTabSelectedListener(object : TabLayout.OnTabSelectedListener {
             override fun onTabSelected(tab: TabLayout.Tab?) {
                 currentTab = tab?.position ?: 0
-                loadRequests(uid)
+                viewModel.loadRequests(currentTab == 1)
             }
             override fun onTabUnselected(tab: TabLayout.Tab?) = Unit
             override fun onTabReselected(tab: TabLayout.Tab?) = Unit
         })
 
-        loadRequests(uid)
+        viewModel.loadRequests(currentTab == 1)
     }
 
-    private fun loadRequests(uid: String) {
-        val isReceived = currentTab == 1
-        val filtered = if (isReceived) {
-            AppDataStore.requests.filter { it.ownerId == uid }
-        } else {
-            AppDataStore.requests.filter { it.requesterId == uid }
-        }
-        adapter.updateData(filtered, isReceived)
-        binding.tvEmptyRequests.visibility = if (filtered.isEmpty()) View.VISIBLE else View.GONE
+    override fun onResume() {
+        super.onResume()
+        viewModel.loadRequests(currentTab == 1)
     }
 
-    private fun confirmAccept(req: ExchangeRequest, uid: String) {
+    private fun confirmAccept(req: ExchangeRequest) {
         AlertDialog.Builder(this)
             .setTitle("Chấp nhận người nhận này?")
-            .setMessage("Hệ thống sẽ chốt giao dịch cho ${req.requesterName}, tự động từ chối các yêu cầu còn lại và cộng cho bạn +20 Điểm Sống Xanh.")
+            .setMessage("Hệ thống sẽ chốt giao dịch cho ${req.requesterName}, từ chối các yêu cầu còn lại và cộng +20 Điểm Sống Xanh. Thông tin liên hệ của bạn sẽ được chia sẻ với người nhận.")
             .setNegativeButton("Quay lại", null)
             .setPositiveButton("Đồng ý") { _, _ ->
-                if (AppDataStore.acceptRequest(req.requestId)) {
-                    // Đồng bộ lại điểm Sống Xanh mới vào SessionManager
-                    val updatedMe = AppDataStore.registeredAccounts.firstOrNull { it.first.userId == uid }?.first
-                    if (updatedMe != null) {
-                        SessionManager.saveUser(this, updatedMe)
-                    }
-                    Toast.makeText(this, "Đã chốt giao dịch! +20 Điểm Sống Xanh", Toast.LENGTH_LONG).show()
-                    loadRequests(uid)
-                }
+                viewModel.acceptRequest(req.postId, req.requestId)
             }
             .show()
     }

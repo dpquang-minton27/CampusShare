@@ -26,6 +26,16 @@
         android:textColor="@color/text_primary"
         android:textSize="14sp" />
 
+    <CheckBox
+        android:id="@+id/cbContactConsent"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:checked="false"
+        android:text="Tôi đồng ý chỉ chia sẻ SĐT/Zalo cho chủ bài nếu yêu cầu được chấp nhận."
+        android:textColor="@color/text_primary"
+        android:textSize="13sp" />
+
     <TextView
         android:id="@+id/tvCharCount"
         android:layout_width="match_parent"

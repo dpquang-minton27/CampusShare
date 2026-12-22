@@ -1,0 +1,89 @@
+
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+
+    // Kiểm tra tài khoản đang hoạt động.
+    function activeAccount(uid) {
+      return request.auth != null
+        && request.auth.uid == uid
+        && request.auth.token.email_verified == true
+        && firestore.get(
+          /databases/(default)/documents/users/$(uid)
+        ).data.isLocked == false
+        && firestore.get(
+          /databases/(default)/documents/users/$(uid)
+        ).data.role in ['STUDENT', 'ADMIN'];
+    }
+
+    // Kiểm tra quyền quản trị.
+    function isAdmin() {
+      return activeAccount(request.auth.uid)
+        && firestore.get(
+          /databases/(default)/documents/users/$(request.auth.uid)
+        ).data.role == 'ADMIN';
+    }
+
+    // Lấy thông tin bài đăng.
+    function postData(postId) {
+      return firestore.get(
+        /databases/(default)/documents/posts/$(postId)
+      ).data;
+    }
+
+    // Ảnh bài đăng.
+    match /posts/{ownerUid}/{postId}/{fileName} {
+
+      // Chủ ảnh được đọc trước khi bài đăng được tạo.
+      // Người khác chỉ đọc ảnh của bài đăng hợp lệ.
+      allow get: if request.auth != null
+        && activeAccount(request.auth.uid)
+        && (
+          request.auth.uid == ownerUid
+          || (
+            postData(postId).ownerId == ownerUid
+            && (
+              isAdmin()
+              || postData(postId).postStatus in [
+                'AVAILABLE',
+                'TAKEN',
+                'EXCHANGED'
+              ]
+            )
+          )
+        );
+
+      allow list: if false;
+
+      allow create, update: if activeAccount(ownerUid)
+        && fileName.matches('img_[A-Za-z0-9_-]+[.]jpg')
+        && request.resource.size > 0
+        && request.resource.size <= 5 * 1024 * 1024
+        && request.resource.contentType.matches(
+          'image/(jpeg|png|webp)'
+        );
+
+      allow delete: if activeAccount(ownerUid);
+    }
+
+    // Ảnh đại diện.
+    match /avatars/{userId}/{fileName} {
+
+      allow get: if request.auth != null
+        && activeAccount(request.auth.uid);
+
+      allow list: if false;
+
+      allow create, update: if activeAccount(userId)
+        && fileName.matches('avatar_[A-Za-z0-9_-]+[.]jpg')
+        && request.resource.size > 0
+        && request.resource.size <= 3 * 1024 * 1024
+        && request.resource.contentType.matches(
+          'image/(jpeg|png|webp)'
+        );
+
+      allow delete: if activeAccount(userId);
+    }
+  }
+}

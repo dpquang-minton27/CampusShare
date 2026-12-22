@@ -22,7 +22,17 @@ data class ExchangeRequest(
     val requesterClass: String = "",
     val requesterPhone: String = "",
     val message: String = "",
-    var requestStatus: String = RequestStatus.PENDING,
+    val requestStatus: String = RequestStatus.PENDING,
     val createdAt: Long = System.currentTimeMillis(),
-    val rejectReason: String = ""
+    val rejectReason: String = "",
+    val contactShareConsent: Boolean = false
+)
+
+data class ContactInfo(
+    val userId: String,
+    val fullName: String,
+    val phone: String?,
+    val zalo: String?,
+    val roleLabel: String,
+    val pickupLocation: String
 )

@@ -1,41 +1,87 @@
-# CampusShare
+# CampusShare — Ứng dụng Trao đổi và Cho tặng Đồ dùng Sinh viên
 
-Ứng dụng Android Kotlin/XML cho sinh viên cho tặng hoặc trao đổi đồ dùng trong trường. Nhánh `develop` hiện có project khởi tạo BC1 với năm mục điều hướng mẫu; chưa kết nối dữ liệu hoặc triển khai chức năng nghiệp vụ.
+Ứng dụng di động **Native Android (Kotlin + XML)** thuộc đồ án cuối kỳ học phần **Lập trình trên Thiết bị Di động (126LTTD01)** — Khoa Công nghệ Số, Trường Đại học Sư phạm Kỹ thuật – Đại học Đà Nẵng.
 
-## Mở và chạy
+- **Giảng viên hướng dẫn:** ThS. Đỗ Phú Huy
+- **Nhóm thực hiện:** Nhóm 10
+  - **Nguyễn Tấn Thắng** (Nhóm trưởng) — MSV: `2415141122119` — Chi tiết bài đăng, Yêu thích, Yêu cầu nhận/duyệt đồ, Liên hệ Zalo, Kiểm thử JUnit
+  - **Nguyễn Vương Trọng** — MSV: `2415053122143` — Trang chủ, Tìm kiếm & Lọc 5 tiêu chí, Đăng tin, Chỉnh sửa tin, Bài đăng của tôi
+  - **Dương Phước Quang** — MSV: `2415053122131` — Tầng Data (`SessionRepository`, `AppDataStore`, `SessionManager`, `ProfileLocalStore`), Xác thực, Hồ sơ cá nhân, Quản trị Admin
 
-1. Cài Android Studio, Android SDK Platform 37 và JDK 21 (Gradle JDK trong Android Studio có thể chọn **Embedded JDK 21**). Máy cần Internet ở lần đồng bộ Gradle đầu tiên.
-2. Clone repository (cần quyền truy cập), sau đó chuyển sang nhánh `develop`:
-   ```bash
-   git clone https://github.com/dpquang-minton27/CampusShare.git
-   cd CampusShare
-   git switch develop
-   ```
-3. Trong Android Studio chọn **File → Open**, chọn thư mục `CampusShare` chứa `settings.gradle.kts`, và chờ **Gradle Sync** hoàn tất. Nếu được hỏi SDK, chọn SDK đã cài; Android Studio tự tạo `local.properties` riêng cho máy.
-4. Trong **Device Manager**, tạo một emulator API 26 trở lên (khuyến nghị API 35 hoặc 36), khởi động máy ảo, chọn cấu hình `app` rồi bấm **Run ▶**.
-5. Xác nhận màn hình **CampusShare** mở và lần lượt bấm **Trang chủ**, **Tìm kiếm**, **Đăng tin**, **Yêu cầu**, **Cá nhân** để thấy nội dung mẫu thay đổi. Chụp ảnh màn hình làm bằng chứng BC1.
+---
 
-Nếu Gradle Sync lỗi, kiểm tra **Settings → Build, Execution, Deployment → Build Tools → Gradle → Gradle JDK = 21**, SDK Platform 36 và kết nối Internet. Có thể chạy `./gradlew :app:assembleDebug` trên macOS/Linux hoặc `gradlew.bat :app:assembleDebug` trên Windows sau khi cài SDK/JDK.
+## 1. Kiến trúc & Công nghệ
 
-## Cấu trúc và quy ước
+- **Nền tảng:** Android (`minSdk = 24`, `compileSdk = 37`, `targetSdk = 37`), Kotlin, Java 11, Gradle Kotlin DSL.
+- **Kiến trúc:** **MVVM (Model – View – ViewModel) + Repository Pattern** với luồng dữ liệu một chiều:
+  `UI (Activity / Fragment / Adapter) → ViewModel (LiveData) → Repository → Local Data Source`
+- **Giao diện:** Material Design 3, XML Layout, **View Binding 100%** (không sử dụng `findViewById`), Glide 4.16.0.
+- **Lưu trữ dữ liệu & Đồng bộ nhiều thiết bị (Phương án B):** Tích hợp **Firebase Authentication + Cloud Firestore (bật Offline Persistence + Realtime Sync) + Firebase Storage** (`data/remote/`), đồng thời hỗ trợ chế độ demo Local (`AppDataStore` + `SharedPreferences`) **chỉ khi chọn tường minh** `-PcampusshareBackend=local`; build Firebase mặc định yêu cầu `app/google-services.json`. Kèm bộ Security Rules (`docs/firebase/firestore.rules`, `docs/firebase/storage.rules`, `docs/firebase/FIREBASE_SETUP.md`) và lược đồ SQL tham chiếu (`docs/database/schema.sql`, `docs/database/seed.sql`).
+- **Gói mã nguồn chính (`com.example.baocaocuoiky`):**
+  - `data/model`: `User`, `Post` (`PostType`, `PostStatus`), `ExchangeRequest` (`RequestStatus`, `ContactInfo`)
+  - `data/local`: `AppDataStore`, `SessionManager`, `ProfileLocalStore`
+  - `data/remote`: `FirebaseSyncManager`, `FirebaseAuthService`, `FirebaseStorageService`
+  - `data/repository`: `SessionRepository`, `UserRepository`, `PostRepository`, `RequestRepository`
+  - `ui/auth`: `LoginActivity`, `RegisterActivity`, `ForgotPasswordActivity` (+ ViewModels)
+  - `ui/home`: `HomeFragment`, `SearchFragment`, `CreatePostActivity`, `EditPostActivity`, `MyPostsActivity` (+ ViewModels & Adapters)
+  - `ui/detail`: `PostDetailActivity`, `FavoritesFragment`, `RequestsActivity`, `PostRequestsActivity`, `ContactBottomSheet` (+ ViewModels & Adapters)
+  - `ui/profile`: `ProfileFragment`, `EditProfileActivity` (+ ViewModels)
+  - `ui/admin`: `AdminDashboardActivity`, `AdminPostDetailActivity` (+ ViewModels & Adapters)
 
-- `app/src/main/java/com/campusshare/app/`: mã Kotlin; `res/layout/`: giao diện XML; `res/values/`: chuỗi, màu, theme.
-- `MainActivity` là khung BC1. Khi phát triển chức năng, đặt code theo `ui/auth`, `ui/posts`, `ui/detail`, `data`, `domain` dưới package `com.campusshare.app`. Mỗi phần gồm UI, ViewModel và logic liên quan; không dồn code nghiệp vụ vào `MainActivity`.
-- Nhóm dự kiến luồng `UI → ViewModel → Repository → Data Source`. Model chung dự kiến: `User`, `Post`, `Category`, `Favorite`, `Request`. Thống nhất data contract và chọn Firebase/Room trước khi thêm dependency; BC1 chỉ cần Android SDK.
-- Cấu hình: AGP 9.4.0, Gradle 9.6.0, Kotlin 2.3.21, compile SDK 36, min SDK 26, JDK 21.
+---
 
-## Phân công và quy tắc Git
+## 2. Hướng dẫn Cài đặt & Chạy ứng dụng
 
-Repository chỉ dùng hai nhánh:
+### Yêu cầu môi trường
+- **Android Studio** (bản mới nhất hỗ trợ AGP 9.x & Gradle 9.x)
+- **JDK 21** (khuyến nghị chọn **Embedded JDK 21** trong *Settings → Build, Execution, Deployment → Build Tools → Gradle*)
+- **Android SDK Platform 37** và máy ảo Emulator API 26 trở lên (khuyến nghị API 35/36) hoặc điện thoại Android thật.
 
-- `main`: bản nhóm đã kiểm tra và có thể trình bày.
-- `develop`: nơi ba thành viên cùng đưa code và tích hợp trong quá trình làm.
+### Các bước chạy trên Android Studio
+1. Giải nén thư mục mã nguồn (hoặc `git clone -b merge-baocaocuoiky https://github.com/dpquang-minton27/CampusShare.git`).
+2. Mở Android Studio → chọn **File → Open** → chọn thư mục dự án chứa tệp `settings.gradle.kts`.
+3. Mặc định Gradle chọn Firebase: chép tệp `google-services.json` từ Firebase Console vào `app/google-services.json`. Muốn chạy không có Firebase, chọn `-PcampusshareBackend=local` cho bản Debug theo `docs/firebase/FIREBASE_SETUP.md`.
+4. Chờ **Gradle Sync** hoàn tất, chọn máy ảo Emulator (hoặc thiết bị Android qua USB Debugging) và nhấn **Run ▶**.
 
-| Thành viên | Phần code |
-| --- | --- |
-| Dương Phước Quang | Data, đăng nhập, hồ sơ |
-| Nguyễn Vương Trọng | Bài đăng, tìm kiếm |
-| Nguyễn Tấn Thắng | Chi tiết, yêu thích, yêu cầu |
+### Các lệnh Gradle (Windows PowerShell)
+```powershell
+# Build Firebase (cần app/google-services.json và Rules đã triển khai)
+.\gradlew.bat :app:assembleDebug -PcampusshareBackend=firebase
 
-**BC1 hoàn tất sau khi Quang chạy app trên emulator và Trọng, Thắng clone + chạy lại được.**
+# Build và chạy bộ unit test dùng dữ liệu mẫu Local (không cần google-services.json)
+.\gradlew.bat :app:assembleDebug :app:testDebugUnitTest -PcampusshareBackend=local
 
+# Kiểm thử Firestore Rules riêng trên Emulator (cần Firebase CLI và Node.js)
+npm --prefix rules-tests install
+firebase emulators:exec --project demo-campusshare-p0-test --only firestore "npm --prefix rules-tests test"
+
+# Đóng gói tệp Android App Bundle (.aab) bản Debug
+.\gradlew.bat :app:bundleDebug
+```
+- APK đầu ra: `app/build/outputs/apk/debug/app-debug.apk`
+- AAB đầu ra: `app/build/outputs/bundle/debug/app-debug.aab` (để xuất bản Release có ký số, dùng **Build → Generate Signed App Bundle / APK...** trong Android Studio).
+
+---
+
+## 3. Tài khoản Demo tích hợp sẵn (Student & Admin)
+
+**Chỉ dùng các tài khoản dưới đây khi build Local Demo.** Firebase Authentication không tự có các tài khoản mẫu này; phải tạo người dùng đúng UID tương ứng trong Firebase Auth và `users/{uid}` trước khi đăng nhập. Không dùng mật khẩu demo cho môi trường thật.
+
+| Vai trò | Email đăng nhập | Mật khẩu | Ghi chú kiểm thử |
+| :--- | :--- | :--- | :--- |
+| **Sinh viên (`u1`)** | `2415141122119@sv.ute.udn.vn` | `123456` | Nguyễn Tấn Thắng (130đ), có sẵn bài `p4` đang có 2 yêu cầu chờ duyệt |
+| **Sinh viên (`u2`)** | `minhthuk25@sv.ute.udn.vn` | `123456` | Minh Thư (85đ), kiểm thử tách biệt Yêu thích theo tài khoản |
+| **Sinh viên (`u3`)** | `trananhk24@sv.ute.udn.vn` | `123456` | Trần Anh (120đ), đã gửi yêu cầu nhận đồ tới bài `p4` |
+| **SV bị khóa (`u_locked`)** | `2315053122045@sv.ute.udn.vn` | `123456` | Lê Văn Hoàng (`isLocked = true`), kiểm thử chặn đăng nhập & mở khóa |
+| **Quản trị viên (`admin1`)** | `admin@ute.udn.vn` | `admin123` | Phòng CTSV: duyệt bài chờ duyệt (`p_pending_1`), gỡ bài, khóa/mở khóa SV |
+
+---
+
+## 4. Kiểm thử tự động (Unit Test)
+Bộ kiểm thử trong `app/src/test/java/com/example/baocaocuoiky/CampusShareMvvmUnitTest.kt` gồm **24 ca JUnit 4** (tổng 25 ca nếu tính cả `ExampleUnitTest`) dùng dữ liệu mẫu **Local**, chạy với `-PcampusshareBackend=local`. Khi chọn Firebase, 24 ca Local được đánh dấu **skipped** bằng JUnit assumption; đây không phải kết quả xác nhận Firebase hoạt động đúng. Kiểm thử Firestore Rules chạy riêng bằng Emulator theo lệnh ở trên. Bộ Local bao phủ:
+- Bộ lọc tìm kiếm 5 tiêu chí (từ khóa không dấu, danh mục, loại tin, độ mới `>= %`, trạng thái không rò rỉ `PENDING`/`HIDDEN`).
+- Lưu đủ trường khi sửa bài, bảo vệ trường bất biến (`ownerId`, `postStatus`, `requestCount`, `createdAt`), chặn xóa bài đã hoàn tất (`TAKEN`/`EXCHANGED`).
+- Ẩn/hiện bài đăng: giữ nguyên trạng thái `PENDING` khi khôi phục, chặn chủ bài tự mở lại bài bị Admin ẩn (`hiddenBy == "ADMIN"`).
+- Tách biệt danh sách Yêu thích theo `userId` và kiểm tra bài tồn tại trước khi lưu yêu thích.
+- Phê duyệt yêu cầu trả về `Boolean`, cộng `+20 Điểm Sống Xanh` đúng 1 lần, giới hạn lời nhắn `1..200` ký tự, phân quyền xem liên hệ chỉ cho 2 bên giao dịch `ACCEPTED`.
+- Khôi phục phiên chặt chẽ (`SessionRepository.resolveSession`), tạo bài + cộng `+10` điểm nguyên tử chống trùng `postId`, và chặn sinh viên thường gọi thao tác Admin.

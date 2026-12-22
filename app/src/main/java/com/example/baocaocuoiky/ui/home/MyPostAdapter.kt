@@ -9,11 +9,9 @@ import androidx.core.content.ContextCompat
 import androidx.recyclerview.widget.RecyclerView
 import com.bumptech.glide.Glide
 import com.example.baocaocuoiky.R
-import com.example.baocaocuoiky.data.local.AppDataStore
 import com.example.baocaocuoiky.data.model.Post
 import com.example.baocaocuoiky.data.model.PostStatus
 import com.example.baocaocuoiky.data.model.PostType
-import com.example.baocaocuoiky.data.model.RequestStatus
 import com.example.baocaocuoiky.databinding.ItemMyPostBinding
 
 /**
@@ -21,10 +19,11 @@ import com.example.baocaocuoiky.databinding.ItemMyPostBinding
  * Chỉ điều chỉnh cách hiển thị thẻ; không thay đổi nguồn dữ liệu hay callback nghiệp vụ.
  */
 class MyPostAdapter(
-    private var items: List<Post>,
+    private var items: List<MyPostRow>,
     private val onOpenDetail: (Post) -> Unit,
     private val onViewRequests: (Post) -> Unit,
     private val onEditPost: (Post) -> Unit,
+    private val onToggleHidePost: (Post) -> Unit,
     private val onDeletePost: (Post) -> Unit
 ) : RecyclerView.Adapter<MyPostAdapter.Holder>() {
 
@@ -35,7 +34,8 @@ class MyPostAdapter(
     }
 
     override fun onBindViewHolder(holder: Holder, position: Int) {
-        val post = items[position]
+        val row = items[position]
+        val post = row.post
         val ctx = holder.itemView.context
 
         with(holder.binding) {
@@ -60,8 +60,7 @@ class MyPostAdapter(
                 tvTypeBadge.setTextColor(Color.parseColor("#D84315"))
             }
 
-            val postRequests = AppDataStore.requests.filter { it.postId == post.postId }
-            val reqCount = maxOf(postRequests.size, post.requestCount)
+            val reqCount = row.totalRequests
             val isCompleted = post.postStatus == PostStatus.TAKEN ||
                 post.postStatus == PostStatus.EXCHANGED
 
@@ -80,15 +79,27 @@ class MyPostAdapter(
                 tvStatusBadge.text = "ĐÃ HOÀN TẤT (${post.postStatus})"
                 tvStatusBadge.setTextColor(ContextCompat.getColor(ctx, R.color.text_secondary))
 
-                val winnerName = postRequests
-                    .firstOrNull { it.requestStatus == RequestStatus.ACCEPTED }
-                    ?.requesterName ?: "sinh viên UTE"
+                val winnerName = row.winnerName ?: "sinh viên UTE"
 
                 layoutRequestCountPill.visibility = View.GONE
                 layoutActiveButtons.visibility = View.GONE
                 tvCompletedRecipient.visibility = View.VISIBLE
                 btnFinishedBadge.visibility = View.VISIBLE
                 tvCompletedRecipient.text = "Đã trao cho bạn $winnerName"
+            } else if (post.postStatus == PostStatus.HIDDEN) {
+                tvStatusBadge.setBackgroundResource(R.drawable.bg_my_posts_gray_pill)
+                tvStatusBadge.backgroundTintList = null
+                tvStatusBadge.text = if (post.hiddenBy == "ADMIN") "ADMIN ĐÃ ẨN" else "ĐÃ ẨN"
+                tvStatusBadge.setTextColor(ContextCompat.getColor(ctx, R.color.status_red))
+
+                layoutRequestCountPill.visibility = View.GONE
+                layoutActiveButtons.visibility = View.VISIBLE
+                tvCompletedRecipient.visibility = View.GONE
+                btnFinishedBadge.visibility = View.GONE
+
+                btnViewRequests.text = "Xem yêu cầu ($reqCount)"
+                btnToggleHidePost.text = if (post.hiddenBy == "ADMIN") "Bị khóa" else "Hiện lại"
+                btnToggleHidePost.isEnabled = post.hiddenBy != "ADMIN"
             } else {
                 tvStatusBadge.setBackgroundResource(R.drawable.bg_my_posts_badge_pill)
                 tvStatusBadge.backgroundTintList = null
@@ -110,18 +121,21 @@ class MyPostAdapter(
                     "$reqCount yêu cầu trao đổi"
                 }
                 btnViewRequests.text = "Xem yêu cầu ($reqCount)"
+                btnToggleHidePost.text = "Ẩn tin"
+                btnToggleHidePost.isEnabled = true
             }
 
             root.setOnClickListener { onOpenDetail(post) }
             btnViewRequests.setOnClickListener { onViewRequests(post) }
             btnEditPost.setOnClickListener { onEditPost(post) }
+            btnToggleHidePost.setOnClickListener { onToggleHidePost(post) }
             btnDeletePost.setOnClickListener { onDeletePost(post) }
         }
     }
 
     override fun getItemCount(): Int = items.size
 
-    fun updateData(newItems: List<Post>) {
+    fun updateData(newItems: List<MyPostRow>) {
         items = newItems
         notifyDataSetChanged()
     }

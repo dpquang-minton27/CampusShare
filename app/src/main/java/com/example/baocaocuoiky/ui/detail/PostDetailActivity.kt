@@ -7,14 +7,14 @@ import android.os.Bundle
 import android.text.Editable
 import android.text.TextWatcher
 import android.view.View
+import android.view.WindowManager
 import android.widget.Toast
+import androidx.activity.viewModels
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.bumptech.glide.Glide
 import com.example.baocaocuoiky.R
-import com.example.baocaocuoiky.data.local.AppDataStore
-import com.example.baocaocuoiky.data.local.SessionManager
 import com.example.baocaocuoiky.data.model.*
 import com.example.baocaocuoiky.databinding.ActivityPostDetailBinding
 import com.example.baocaocuoiky.databinding.DialogSendRequestBinding
@@ -29,6 +29,7 @@ class PostDetailActivity : AppCompatActivity() {
     }
 
     private lateinit var binding: ActivityPostDetailBinding
+    private val viewModel: PostDetailViewModel by viewModels()
     private var postId: String = ""
     private var galleryUrls: List<String> = emptyList()
     private var galleryIndex: Int = 0
@@ -52,16 +53,52 @@ class PostDetailActivity : AppCompatActivity() {
         pendingAutoRequest = savedInstanceState == null &&
             intent.getBooleanExtra(EXTRA_OPEN_REQUEST_DIALOG, false)
 
+        // Do not treat a cold Firestore cache as a deleted post.
+        viewModel.isLoadingPost.observe(this) { loading ->
+            if (loading) {
+                binding.btnPrimaryAction.isEnabled = false
+                binding.btnPrimaryAction.text = "Đang tải bài đăng..."
+            }
+        }
+        viewModel.loadError.observe(this) { error ->
+            if (!error.isNullOrBlank() && !isFinishing) {
+                Toast.makeText(this, error, Toast.LENGTH_LONG).show()
+                finish()
+            }
+        }
+        // Setup observers
+        viewModel.uiState.observe(this) { state ->
+            if (state == null) {
+                Toast.makeText(
+                    this,
+                    "Không tìm thấy bài đăng hoặc phiên đăng nhập không hợp lệ.",
+                    Toast.LENGTH_SHORT
+                ).show()
+                finish()
+                return@observe
+            }
+            displayPost(state)
+            updateFavoriteIcon(state.isFavorite)
+            updateRequestUI(state)
+        }
+
+        viewModel.loadPost(postId)
+        viewModel.syncVersion.observe(this) { viewModel.loadPost(postId) }
+
         binding.btnBack.setOnClickListener { finish() }
         binding.btnShare.setOnClickListener { sharePost() }
         binding.btnFavorite.setOnClickListener {
-            val saved = AppDataStore.toggleFavorite(postId)
-            updateFavoriteIcon(saved)
-            Toast.makeText(
-                this,
-                if (saved) "\u0110\u00e3 l\u01b0u v\u00e0o danh s\u00e1ch y\u00eau th\u00edch" else "\u0110\u00e3 b\u1ecf y\u00eau th\u00edch",
-                Toast.LENGTH_SHORT
-            ).show()
+            binding.btnFavorite.isEnabled = false
+            viewModel.toggleFavoriteConfirmed(postId) { isFav, error ->
+                if (isFinishing || isDestroyed) return@toggleFavoriteConfirmed
+                runOnUiThread {
+                    binding.btnFavorite.isEnabled = true
+                    Toast.makeText(this,
+                        if (isFav == null) (error ?: "Không đồng bộ được yêu thích")
+                        else if (isFav) "Đã lưu vào danh sách yêu thích"
+                        else "Đã bỏ yêu thích", Toast.LENGTH_SHORT).show()
+                }
+            }
         }
         // Simple multi-image fallback without adding a new ViewPager dependency.
         binding.imgPostDetail.setOnClickListener {
@@ -74,7 +111,7 @@ class PostDetailActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
-        renderPost()
+        viewModel.loadPost(postId)
     }
 
     private fun updateFavoriteIcon(isFavorite: Boolean) {
@@ -86,16 +123,8 @@ class PostDetailActivity : AppCompatActivity() {
             if (isFavorite) "B\u1ecf y\u00eau th\u00edch" else "Y\u00eau th\u00edch"
     }
 
-    private fun renderPost() {
-        val currentUser = SessionManager.getCurrentUser(this) ?: return
-        val post = AppDataStore.posts.firstOrNull { it.postId == postId }
-        if (post == null) {
-            Toast.makeText(this, "B\u00e0i \u0111\u0103ng kh\u00f4ng c\u00f2n t\u1ed3n t\u1ea1i!", Toast.LENGTH_SHORT).show()
-            finish()
-            return
-        }
-
-        updateFavoriteIcon(AppDataStore.favoritePostIds.contains(post.postId))
+    private fun displayPost(state: PostDetailUiState) {
+        val post = state.post
         binding.tvTitle.text = post.title
         binding.tvCategory.text = post.categoryName
         binding.tvCondition.text = "T\u00ecnh tr\u1ea1ng: M\u1edbi ${post.conditionPercent}%"
@@ -136,7 +165,10 @@ class PostDetailActivity : AppCompatActivity() {
             PostStatus.AVAILABLE -> "AVAILABLE (C\u00d2N \u0110\u1ed2)"
             PostStatus.TAKEN -> "TAKEN (\u0110\u00c3 CHO)"
             PostStatus.EXCHANGED -> "EXCHANGED (\u0110\u00c3 TRAO)"
-            else -> "HIDDEN (\u0110\u00c3 \u1ea8N)"
+            PostStatus.PENDING -> "PENDING (CHỜ DUYỆT)"
+            PostStatus.HIDDEN -> "HIDDEN (\u0110\u00c3 \u1ea8N)"
+            PostStatus.DELETED -> "DELETED (ĐÃ XÓA)"
+            else -> "TRẠNG THÁI KHÔNG HỢP LỆ"
         }
         val available = post.postStatus == PostStatus.AVAILABLE
         binding.tvStatusBadge.setTextColor(ContextCompat.getColor(
@@ -149,21 +181,16 @@ class PostDetailActivity : AppCompatActivity() {
         galleryUrls = (listOf(post.imageUrl) + post.imageUrls).filter { it.isNotBlank() }.distinct()
         galleryIndex = 0
         showGalleryImage()
-        setupActionButtons(post, currentUser)
-        maybeOpenFavoriteRequestDialog(post, currentUser)
+        maybeOpenFavoriteRequestDialog(state)
     }
 
     /** Reuses the normal validated flow; an owner, unavailable post or repeat requester
      *  must never see an automatically opened request dialog. */
-    private fun maybeOpenFavoriteRequestDialog(post: Post, currentUser: User) {
+    private fun maybeOpenFavoriteRequestDialog(state: PostDetailUiState) {
         if (!pendingAutoRequest) return
         pendingAutoRequest = false
-        val isOwnPost = post.ownerId == currentUser.userId
-        val alreadyRequested = AppDataStore.requests.any {
-            it.postId == post.postId && it.requesterId == currentUser.userId
-        }
-        if (!isOwnPost && !alreadyRequested && post.postStatus == PostStatus.AVAILABLE) {
-            showSendRequestDialog(post, currentUser)
+        if (state.canSendRequest) {
+            showSendRequestDialog(state.post)
         }
     }
 
@@ -180,7 +207,7 @@ class PostDetailActivity : AppCompatActivity() {
     }
 
     private fun sharePost() {
-        val post = AppDataStore.posts.firstOrNull { it.postId == postId } ?: return
+        val post = viewModel.uiState.value?.post ?: return
         val text = buildString {
             append(post.title)
             append("\n")
@@ -225,16 +252,16 @@ class PostDetailActivity : AppCompatActivity() {
         } else null
     }
 
-    private fun setupActionButtons(post: Post, currentUser: User) {
-        val isOwner = post.ownerId == currentUser.userId
-        val myRequest = AppDataStore.requests.firstOrNull {
-            it.postId == post.postId && it.requesterId == currentUser.userId
-        }
+    private fun updateRequestUI(state: PostDetailUiState) {
+        val post = state.post
+        val myRequest = state.myRequest
+        val currentUser = state.currentUser
+
         binding.btnSecondaryAction.visibility = View.GONE
         binding.tvRequestStatusBanner.visibility = View.GONE
         showSendIcon(false)
 
-        if (isOwner) {
+        if (state.isOwner) {
             binding.tvRequestStatusBanner.visibility = View.VISIBLE
             binding.tvRequestStatusBanner.text =
                 "\u0110\u00e2y l\u00e0 b\u00e0i \u0111\u0103ng c\u1ee7a b\u1ea1n (${post.requestCount} l\u01b0\u1ee3t \u0111\u0103ng k\u00fd)."
@@ -258,12 +285,15 @@ class PostDetailActivity : AppCompatActivity() {
                         binding.btnSecondaryAction.visibility = View.VISIBLE
                         binding.btnSecondaryAction.text = "H\u1ee7y y\u00eau c\u1ea7u"
                         binding.btnSecondaryAction.setOnClickListener {
-                            AppDataStore.cancelRequest(myRequest.requestId)
-                            Toast.makeText(this, "\u0110\u00e3 h\u1ee7y y\u00eau c\u1ea7u!", Toast.LENGTH_SHORT).show()
-                            renderPost()
+                            viewModel.cancelRequestConfirmed(post.postId, myRequest.requestId) { ok, error ->
+                                Toast.makeText(this,
+                                    if (ok) "Đã hủy yêu cầu!" else (error ?: "Không thể hủy yêu cầu"),
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
                         }
                         binding.btnPrimaryAction.isEnabled = false
-                        binding.btnPrimaryAction.text = "\u0110ANG CH\u1edc DUY\u1ec6T"
+                        binding.btnPrimaryAction.text = "\u0110ANG CH\u1ecc DUY\u1ec6T"
                     }
                     RequestStatus.ACCEPTED -> {
                         binding.tvRequestStatusBanner.text =
@@ -271,12 +301,21 @@ class PostDetailActivity : AppCompatActivity() {
                         binding.btnPrimaryAction.isEnabled = true
                         binding.btnPrimaryAction.text = "LI\u00caN H\u1ec6 S\u0110T / ZALO"
                         binding.btnPrimaryAction.setOnClickListener {
-                            ContactBottomSheet.show(this, myRequest, currentUser.userId)
+                            val contact = viewModel.getAuthorizedContact(myRequest.requestId)
+                            if (contact != null) {
+                                ContactBottomSheet.show(this, contact)
+                            } else {
+                                Toast.makeText(
+                                    this,
+                                    "Bạn không có quyền xem thông tin liên hệ này.",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
                         }
                     }
                     RequestStatus.REJECTED -> {
                         binding.tvRequestStatusBanner.text =
-                            "R\u1ea5t ti\u1ebfc, m\u00f3n \u0111\u1ed3 \u0111\u00e3 \u0111\u01b0\u1ee3c trao cho b\u1ea1n kh\u00e1c."
+                            myRequest.rejectReason.ifBlank { "Chủ bài đã từ chối yêu cầu của bạn." }
                         binding.btnPrimaryAction.isEnabled = false
                         binding.btnPrimaryAction.text = "KH\u00d4NG \u0110\u01af\u1ee2C CH\u1eccN"
                     }
@@ -298,13 +337,13 @@ class PostDetailActivity : AppCompatActivity() {
                     if (giveaway) "G\u1eecI Y\u00caU C\u1ea6U NH\u1eacN \u0110\u1ed2" else "\u0110\u1ec0 XU\u1ea4T TRAO \u0110\u1ed4I"
                 showSendIcon(true)
                 binding.btnPrimaryAction.setOnClickListener {
-                    showSendRequestDialog(post, currentUser)
+                    showSendRequestDialog(post)
                 }
             }
         }
     }
 
-    private fun showSendRequestDialog(post: Post, currentUser: User) {
+    private fun showSendRequestDialog(post: Post) {
         val dialogBinding = DialogSendRequestBinding.inflate(layoutInflater)
         val dialog = AlertDialog.Builder(this)
             .setTitle(if (post.postType == PostType.GIVE_AWAY) "\u0110\u0103ng k\u00fd nh\u1eadn \u0111\u1ed3" else "\u0110\u1ec1 xu\u1ea5t trao \u0111\u1ed5i")
@@ -316,27 +355,44 @@ class PostDetailActivity : AppCompatActivity() {
         dialog.setOnShowListener {
             val positiveBtn = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
             positiveBtn.isEnabled = false
+            fun updateSendEnabled() {
+                val len = dialogBinding.edtRequestMessage.text?.toString()?.trim()?.length ?: 0
+                positiveBtn.isEnabled = len in 1..200 && dialogBinding.cbContactConsent.isChecked
+            }
+            dialogBinding.cbContactConsent.setOnCheckedChangeListener { _, _ -> updateSendEnabled() }
             dialogBinding.edtRequestMessage.addTextChangedListener(object : TextWatcher {
                 override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
                 override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
                     val len = s?.toString()?.trim()?.length ?: 0
                     dialogBinding.tvCharCount.text = "$len/200"
-                    positiveBtn.isEnabled = len in 1..200
+                    updateSendEnabled()
                 }
                 override fun afterTextChanged(s: Editable?) = Unit
             })
             positiveBtn.setOnClickListener {
                 val msg = dialogBinding.edtRequestMessage.text.toString().trim()
-                val created = AppDataStore.sendRequest(post, currentUser, msg)
-                if (created != null) {
-                    Toast.makeText(this, "\u0110\u00e3 g\u1eedi y\u00eau c\u1ea7u th\u00e0nh c\u00f4ng!", Toast.LENGTH_SHORT).show()
-                    dialog.dismiss()
-                    renderPost()
-                } else {
-                    Toast.makeText(this, "Kh\u00f4ng th\u1ec3 g\u1eedi y\u00eau c\u1ea7u cho b\u00e0i \u0111\u0103ng n\u00e0y.", Toast.LENGTH_SHORT).show()
+                positiveBtn.isEnabled = false
+                viewModel.sendRequestConfirmed(post.postId, msg,
+                    dialogBinding.cbContactConsent.isChecked) { sent, error ->
+                    if (isFinishing || isDestroyed) return@sendRequestConfirmed
+                    runOnUiThread {
+                        positiveBtn.isEnabled = true
+                        if (sent) {
+                            Toast.makeText(this, "Đã gửi yêu cầu lên Firebase!", Toast.LENGTH_SHORT).show()
+                            dialog.dismiss()
+                        } else {
+                            Toast.makeText(this,
+                                error ?: "Không gửi được yêu cầu, vui lòng thử lại",
+                                Toast.LENGTH_LONG
+                            ).show()
+                        }
+                    }
                 }
             }
         }
         dialog.show()
+        dialog.window?.setSoftInputMode(
+            WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+        )
     }
 }

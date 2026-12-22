@@ -1,0 +1,384 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+    function verified() {
+      return signedIn() && request.auth.token.email_verified == true;
+    }
+    function userPath(uid) {
+      return /databases/$(database)/documents/users/$(uid);
+    }
+    function profilePath(uid) {
+      return /databases/$(database)/documents/publicProfiles/$(uid);
+    }
+    function studentIdPath(studentId) {
+      return /databases/$(database)/documents/studentIds/$(studentId);
+    }
+    function postPath(postId) {
+      return /databases/$(database)/documents/posts/$(postId);
+    }
+    function reqPath(requestId) {
+      return /databases/$(database)/documents/requests/$(requestId);
+    }
+    function eventPath(eventId) {
+      return /databases/$(database)/documents/green_point_transactions/$(eventId);
+    }
+    function active() {
+      return verified()
+        && exists(userPath(request.auth.uid))
+        && get(userPath(request.auth.uid)).data.isLocked == false
+        && get(userPath(request.auth.uid)).data.role in ['STUDENT','ADMIN'];
+    }
+    function admin() {
+      return active() && get(userPath(request.auth.uid)).data.role == 'ADMIN';
+    }
+    function studentMail() {
+      return request.auth.token.email is string
+        && request.auth.token.email.matches('.*@sv[.]ute[.]udn[.]vn');
+    }
+    // Numeric university email addresses encode the student ID. This does not
+    // replace university-backed identity verification for alphanumeric aliases.
+    function numericMailMatchesStudentId(studentId) {
+      return !request.auth.token.email.matches('[0-9]{8,15}@sv[.]ute[.]udn[.]vn')
+        || request.auth.token.email == studentId + '@sv.ute.udn.vn';
+    }
+    function changesOnly(fields) {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(fields);
+    }
+    function rewardUpdate(uid) {
+      let eventId = request.resource.data.get('lastRewardEventId', '');
+      return eventId is string
+        && eventId.size() > 0
+        && eventId != resource.data.get('lastRewardEventId', '')
+        && changesOnly(['greenPoints', 'lastRewardEventId', 'updatedAt'])
+        && !exists(eventPath(eventId))
+        && getAfter(eventPath(eventId)).data.transactionId == eventId
+        && getAfter(eventPath(eventId)).data.userId == uid
+        && getAfter(eventPath(eventId)).data.points in [10, 20]
+        && request.resource.data.greenPoints == resource.data.greenPoints
+          + getAfter(eventPath(eventId)).data.points;
+    }
+    function acceptsWinner(postId) {
+      let rid = request.resource.data.acceptedRequestId;
+      return resource.data.postStatus == 'AVAILABLE'
+        && rid is string && rid.size() > 0
+        && request.resource.data.postStatus == (
+          resource.data.postType == 'GIVE_AWAY' ? 'TAKEN' : 'EXCHANGED')
+        && resource.data.postType in ['GIVE_AWAY', 'EXCHANGE']
+        && changesOnly(['postStatus', 'acceptedRequestId', 'updatedAt'])
+        && get(reqPath(rid)).data.postId == postId
+        && get(reqPath(rid)).data.ownerId == request.auth.uid
+        && get(reqPath(rid)).data.requestStatus == 'PENDING'
+        && getAfter(reqPath(rid)).data.requestStatus == 'ACCEPTED';
+    }
+    function addsRequest(postId) {
+      let rid = 'req_' + postId + '_' + request.auth.uid;
+      return resource.data.postStatus == 'AVAILABLE'
+        && changesOnly(['requestCount', 'updatedAt'])
+        && request.resource.data.requestCount == resource.data.requestCount + 1
+        && !exists(reqPath(rid))
+        && getAfter(reqPath(rid)).data.postId == postId
+        && getAfter(reqPath(rid)).data.requesterId == request.auth.uid
+        && getAfter(reqPath(rid)).data.requestStatus == 'PENDING';
+    }
+    function validPostContent(data) {
+      return data.title is string && data.title.size() >= 3 && data.title.size() <= 150
+        && data.description is string && data.description.size() >= 5 && data.description.size() <= 3000
+        && data.conditionPercent is int && data.conditionPercent >= 0 && data.conditionPercent <= 100
+        && data.pickupLocation is string && data.pickupLocation.size() >= 1
+        && data.postType in ['GIVE_AWAY', 'EXCHANGE']
+        && data.imageUrls is list && data.imageUrls.size() <= 3;
+    }
+    function adminModerationUpdate() {
+      return (
+        (resource.data.postStatus == 'PENDING'
+          && request.resource.data.postStatus == 'AVAILABLE'
+          && changesOnly(['postStatus','updatedAt']))
+        || (resource.data.postStatus in ['PENDING','AVAILABLE']
+          && request.resource.data.postStatus == 'HIDDEN'
+          && request.resource.data.hiddenBy == 'ADMIN'
+          && request.resource.data.hiddenFromStatus == resource.data.postStatus
+          && changesOnly(['postStatus','hiddenBy','hiddenFromStatus','updatedAt']))
+      );
+    }
+    function ownerContentEdit() {
+      let fields = [
+        'title', 'description', 'categoryId', 'categoryName',
+        'conditionPercent', 'pickupLocation', 'imageUrl', 'imageUrls',
+        'postType', 'exchangeNote', 'updatedAt'
+      ];
+      return validPostContent(request.resource.data) && (
+        (resource.data.postStatus == 'PENDING'
+          && request.resource.data.postStatus == 'PENDING'
+          && changesOnly(fields))
+        || (resource.data.postStatus == 'AVAILABLE'
+          && request.resource.data.postStatus == 'PENDING'
+          && changesOnly(fields.concat(['postStatus'])))
+        || (resource.data.postStatus == 'HIDDEN'
+          && resource.data.hiddenBy == 'OWNER'
+          && request.resource.data.postStatus == 'HIDDEN'
+          && request.resource.data.hiddenFromStatus == 'PENDING'
+          && changesOnly(fields.concat(['hiddenFromStatus'])))
+      );
+    }
+    function ownerHide() {
+      return resource.data.postStatus in ['AVAILABLE', 'PENDING']
+        && request.resource.data.postStatus == 'HIDDEN'
+        && request.resource.data.hiddenBy == 'OWNER'
+        && request.resource.data.hiddenFromStatus == resource.data.postStatus
+        && changesOnly(['postStatus', 'hiddenBy', 'hiddenFromStatus', 'updatedAt']);
+    }
+    function ownerRestore() {
+      return resource.data.postStatus == 'HIDDEN'
+        && resource.data.hiddenBy == 'OWNER'
+        && resource.data.hiddenFromStatus in ['AVAILABLE', 'PENDING']
+        && request.resource.data.postStatus == resource.data.hiddenFromStatus
+        && request.resource.data.hiddenBy == null
+        && request.resource.data.hiddenFromStatus == null
+        && changesOnly(['postStatus', 'hiddenBy', 'hiddenFromStatus', 'updatedAt']);
+    }
+    function ownerSoftDelete() {
+      return resource.data.postStatus in ['PENDING', 'AVAILABLE', 'HIDDEN']
+        && resource.data.get('acceptedRequestId', null) == null
+        && request.resource.data.postStatus == 'DELETED'
+        && changesOnly(['postStatus', 'updatedAt']);
+    }
+
+    match /categories/{categoryId} {
+      allow read: if true;
+      allow create, update, delete: if admin();
+    }
+
+    // A registration owns one immutable student-ID reservation. This avoids
+    // client-side check-then-create races across accounts/devices.
+    match /studentIds/{studentId} {
+      allow get: if admin() || (signedIn() && resource.data.userId == request.auth.uid);
+      allow list: if admin();
+      allow create: if signedIn() && studentMail()
+        && studentId.matches('[0-9]{8,15}')
+        && numericMailMatchesStudentId(studentId)
+        && request.resource.data.studentId == studentId
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.keys().hasOnly(['studentId','userId','createdAt'])
+        && !exists(userPath(request.auth.uid))
+        && getAfter(userPath(request.auth.uid)).data.studentId == studentId;
+      allow update, delete: if false;
+    }
+
+    match /users/{uid} {
+      // Đăng ký được phép trước khi email được xác minh; chưa được làm nghiệp vụ.
+      allow get: if signedIn() && (request.auth.uid == uid || admin());
+      allow list: if admin();
+      allow create: if signedIn()
+        && studentMail()
+        && request.auth.uid == uid
+        && request.resource.data.userId == uid
+        && request.resource.data.email == request.auth.token.email
+        && request.resource.data.role == 'STUDENT'
+        && request.resource.data.isLocked == false
+        && request.resource.data.greenPoints == 50
+        && request.resource.data.studentId is string
+        && request.resource.data.studentId.matches('[0-9]{8,15}')
+        && numericMailMatchesStudentId(request.resource.data.studentId)
+        && getAfter(studentIdPath(request.resource.data.studentId)).data.userId == uid
+        && !('password' in request.resource.data)
+        && request.resource.data.keys().hasOnly([
+          'userId','fullName','studentId','className','email','phone',
+          'zaloPhone','avatarUrl','greenPoints','role','isLocked','updatedAt'
+        ]);
+      allow update: if (
+        admin() && uid != request.auth.uid
+        && resource.data.role == 'STUDENT'
+        && request.resource.data.isLocked != resource.data.isLocked
+        && changesOnly(['isLocked','updatedAt'])
+      ) || (
+        active() && request.auth.uid == uid
+        && request.resource.data.userId == resource.data.userId
+        && request.resource.data.role == resource.data.role
+        && request.resource.data.email == resource.data.email
+        && request.resource.data.isLocked == resource.data.isLocked
+        && request.resource.data.studentId == resource.data.studentId
+        && !('password' in request.resource.data)
+        && (
+          changesOnly(['fullName','className','phone','zaloPhone','avatarUrl','updatedAt'])
+          || rewardUpdate(uid)
+        )
+      );
+      allow delete: if false;
+    }
+
+    match /publicProfiles/{uid} {
+      allow read: if active();
+      allow create, update: if (
+        signedIn() && request.auth.uid == uid
+        && request.resource.data.userId == uid
+        && request.resource.data.keys().hasOnly([
+          'userId','fullName','className','avatarUrl','greenPoints','updatedAt'
+        ])
+        && request.resource.data.greenPoints == getAfter(userPath(uid)).data.greenPoints
+        && request.resource.data.fullName == getAfter(userPath(uid)).data.fullName
+        && request.resource.data.className == getAfter(userPath(uid)).data.className
+        && request.resource.data.avatarUrl == getAfter(userPath(uid)).data.avatarUrl
+        && ( !exists(profilePath(uid)) || changesOnly([
+          'fullName','className','avatarUrl','greenPoints','updatedAt'
+        ]) )
+      );
+      allow delete: if false;
+    }
+
+    match /posts/{postId} {
+      allow read: if active() && (
+        resource.data.postStatus in ['AVAILABLE','TAKEN','EXCHANGED']
+        || resource.data.ownerId == request.auth.uid
+        || admin()
+      );
+      allow create: if active()
+        && request.resource.data.postId == postId
+        && request.resource.data.ownerId == request.auth.uid
+        && request.resource.data.ownerName == getAfter(userPath(request.auth.uid)).data.fullName
+        && request.resource.data.ownerClass == getAfter(userPath(request.auth.uid)).data.className
+        && request.resource.data.postStatus == 'PENDING'
+        && request.resource.data.postType in ['GIVE_AWAY','EXCHANGE']
+        && request.resource.data.requestCount == 0
+        && request.resource.data.acceptedRequestId == null
+        && !('ownerPhone' in request.resource.data)
+        && request.resource.data.imageUrls is list
+        && request.resource.data.imageUrls.size() <= 3
+        && validPostContent(request.resource.data)
+        && !exists(eventPath('CREATE_POST_' + postId))
+        && getAfter(eventPath('CREATE_POST_' + postId)).data.reason == 'CREATE_POST'
+        && getAfter(eventPath('CREATE_POST_' + postId)).data.userId == request.auth.uid
+        && getAfter(userPath(request.auth.uid)).data.lastRewardEventId == 'CREATE_POST_' + postId;
+      allow update: if (admin() && adminModerationUpdate()) || (
+        active()
+        && resource.data.ownerId == request.auth.uid
+        && request.resource.data.ownerId == resource.data.ownerId
+        && request.resource.data.postId == resource.data.postId
+        && request.resource.data.createdAt == resource.data.createdAt
+        && !('ownerPhone' in request.resource.data)
+        && resource.data.postStatus != 'TAKEN'
+        && resource.data.postStatus != 'EXCHANGED'
+        && (ownerContentEdit() || ownerHide() || ownerRestore() || ownerSoftDelete() || acceptsWinner(postId))
+      ) || (active() && addsRequest(postId));
+      // Để an toàn dữ liệu: tạm khóa xóa vật lý từ Android, dùng nút Ẩn bài.
+      allow delete: if false;
+    }
+
+    match /requests/{requestId} {
+      allow read: if active() && (
+        admin() || resource.data.ownerId == request.auth.uid
+        || resource.data.requesterId == request.auth.uid
+      );
+      allow create: if active()
+        && requestId == 'req_' + request.resource.data.postId + '_' + request.auth.uid
+        && request.resource.data.requestId == requestId
+        && request.resource.data.requesterId == request.auth.uid
+        && request.resource.data.requesterName == get(userPath(request.auth.uid)).data.fullName
+        && request.resource.data.requesterStudentId == get(userPath(request.auth.uid)).data.studentId
+        && request.resource.data.requesterClass == get(userPath(request.auth.uid)).data.className
+        && request.resource.data.ownerId != request.auth.uid
+        && request.resource.data.requestStatus == 'PENDING'
+        && request.resource.data.contactShareConsent == true
+        && request.resource.data.message is string
+        && request.resource.data.message.size() >= 1
+        && request.resource.data.message.size() <= 200
+        && !('ownerPhone' in request.resource.data)
+        && !('requesterPhone' in request.resource.data)
+        && get(postPath(request.resource.data.postId)).data.ownerId == request.resource.data.ownerId
+        && get(postPath(request.resource.data.postId)).data.postStatus == 'AVAILABLE'
+        && getAfter(postPath(request.resource.data.postId)).data.requestCount
+          == get(postPath(request.resource.data.postId)).data.requestCount + 1;
+      allow update: if active()
+        && resource.data.requestId == requestId
+        && resource.data.requestStatus == 'PENDING'
+        && (
+          (
+            resource.data.requesterId == request.auth.uid
+            && request.resource.data.requestStatus == 'CANCELLED'
+            && changesOnly(['requestStatus','updatedAt'])
+          ) || (
+            resource.data.ownerId == request.auth.uid
+            && request.resource.data.requestStatus == 'REJECTED'
+            && changesOnly(['requestStatus','rejectReason','updatedAt'])
+          ) || (
+            resource.data.ownerId == request.auth.uid
+            && request.resource.data.requestStatus == 'ACCEPTED'
+            && changesOnly(['requestStatus','updatedAt'])
+            && get(postPath(resource.data.postId)).data.postStatus == 'AVAILABLE'
+            && getAfter(postPath(resource.data.postId)).data.acceptedRequestId == requestId
+            && getAfter(postPath(resource.data.postId)).data.postStatus in ['TAKEN','EXCHANGED']
+          )
+        );
+      allow delete: if false;
+    }
+
+    match /contactShares/{requestId} {
+      // Contact details are visible only to the two parties, not all admins.
+      allow read: if active() && (
+        resource.data.ownerId == request.auth.uid
+        || resource.data.requesterId == request.auth.uid
+      );
+      allow create: if active()
+        && request.resource.data.requestId == requestId
+        && request.resource.data.ownerId == request.auth.uid
+        && get(reqPath(requestId)).data.requestStatus == 'PENDING'
+        && getAfter(reqPath(requestId)).data.requestStatus == 'ACCEPTED'
+        && getAfter(reqPath(requestId)).data.ownerId == request.auth.uid
+        && request.resource.data.postId == getAfter(reqPath(requestId)).data.postId
+        && request.resource.data.requesterId == getAfter(reqPath(requestId)).data.requesterId
+        && getAfter(postPath(request.resource.data.postId)).data.acceptedRequestId == requestId;
+      // Sau ACCEPT, người nhận chỉ được bổ sung thông tin liên hệ của chính mình.
+      allow update: if active()
+        && resource.data.requesterId == request.auth.uid
+        && get(reqPath(requestId)).data.requestStatus == 'ACCEPTED'
+        && changesOnly(['requesterPhone','requesterZalo','updatedAt']);
+      allow delete: if false;
+    }
+
+    match /favorites/{uid} {
+      allow read: if active() && uid == request.auth.uid;
+      allow create, update: if active() && uid == request.auth.uid
+        && request.resource.data.userId == uid
+        && request.resource.data.postIds is list
+        && request.resource.data.postIds.size() <= 500
+        && request.resource.data.keys().hasOnly(['userId', 'postIds', 'updatedAt']);
+      allow delete: if active() && uid == request.auth.uid;
+    }
+
+    match /green_point_transactions/{eventId} {
+      allow read: if active() && (
+        admin() || resource.data.userId == request.auth.uid
+      );
+      allow create: if active()
+        && request.resource.data.transactionId == eventId
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.points in [10,20]
+        && getAfter(userPath(request.auth.uid)).data.lastRewardEventId == eventId
+        && getAfter(userPath(request.auth.uid)).data.greenPoints
+          == get(userPath(request.auth.uid)).data.greenPoints + request.resource.data.points
+        && (
+          (
+            request.resource.data.reason == 'CREATE_POST'
+            && request.resource.data.points == 10
+            && eventId == 'CREATE_POST_' + request.resource.data.postId
+            && !exists(postPath(request.resource.data.postId))
+            && getAfter(postPath(request.resource.data.postId)).data.ownerId == request.auth.uid
+            && getAfter(postPath(request.resource.data.postId)).data.postId == request.resource.data.postId
+          ) || (
+            request.resource.data.reason == 'ACCEPT_REQUEST'
+            && request.resource.data.points == 20
+            && eventId == 'ACCEPT_REQUEST_' + request.resource.data.postId
+            && get(postPath(request.resource.data.postId)).data.ownerId == request.auth.uid
+            && get(postPath(request.resource.data.postId)).data.postStatus == 'AVAILABLE'
+            && getAfter(postPath(request.resource.data.postId)).data.postStatus in ['TAKEN','EXCHANGED']
+            && getAfter(postPath(request.resource.data.postId)).data.acceptedRequestId is string
+            && get(reqPath(getAfter(postPath(request.resource.data.postId)).data.acceptedRequestId)).data.requestStatus == 'PENDING'
+            && getAfter(reqPath(getAfter(postPath(request.resource.data.postId)).data.acceptedRequestId)).data.requestStatus == 'ACCEPTED'
+          )
+        );
+      allow update, delete: if false;
+    }
+  }
+}

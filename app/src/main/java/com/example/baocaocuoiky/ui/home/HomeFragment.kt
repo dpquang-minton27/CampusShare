@@ -14,31 +14,23 @@ import android.widget.PopupMenu
 import android.widget.TextView
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.Fragment
+import androidx.fragment.app.viewModels
 import androidx.recyclerview.widget.GridLayoutManager
 import com.example.baocaocuoiky.MainActivity
 import com.example.baocaocuoiky.R
-import com.example.baocaocuoiky.data.local.AppDataStore
-import com.example.baocaocuoiky.data.model.PostStatus
 import com.example.baocaocuoiky.databinding.FragmentHomeBinding
 import com.example.baocaocuoiky.ui.detail.PostDetailActivity
 import com.example.baocaocuoiky.ui.detail.RequestsActivity
-import java.text.Normalizer
-import java.util.Locale
 
 class HomeFragment : Fragment() {
 
     private var _binding: FragmentHomeBinding? = null
     private val binding get() = _binding!!
     private lateinit var adapter: PostGridAdapter
-
-    private var selectedCategoryId: String? = null
-    // Chi thay doi sau khi nhan nut Tim (hoac phim Search tren ban phim).
-    private var appliedQuery: String = ""
+    private val viewModel: HomeViewModel by viewModels()
 
     companion object {
-        private const val STATE_APPLIED_QUERY = "home_applied_query"
         private const val STATE_TYPED_QUERY = "home_typed_query"
-        private const val STATE_CATEGORY_ID = "home_category_id"
     }
 
     override fun onCreateView(
@@ -53,11 +45,7 @@ class HomeFragment : Fragment() {
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
 
-        appliedQuery = savedInstanceState?.getString(STATE_APPLIED_QUERY).orEmpty()
-        selectedCategoryId = savedInstanceState?.getString(STATE_CATEGORY_ID)
-        binding.edtHomeSearch.setText(
-            savedInstanceState?.getString(STATE_TYPED_QUERY) ?: appliedQuery
-        )
+        binding.edtHomeSearch.setText(savedInstanceState?.getString(STATE_TYPED_QUERY).orEmpty())
 
         adapter = PostGridAdapter(emptyList()) { post ->
             startActivity(Intent(requireContext(), PostDetailActivity::class.java).apply {
@@ -66,6 +54,26 @@ class HomeFragment : Fragment() {
         }
         binding.rvHomePosts.layoutManager = GridLayoutManager(requireContext(), 2)
         binding.rvHomePosts.adapter = adapter
+
+        // Observe ViewModel data
+        viewModel.posts.observe(viewLifecycleOwner) { posts ->
+            adapter.updateData(posts)
+            val query = viewModel.searchQuery.value.orEmpty()
+            binding.tvHomeSectionTitle.text = if (query.isEmpty()) "Tin mới đăng" else "Kết quả tìm kiếm (${posts.size})"
+            binding.tvEmpty.text = if (query.isEmpty()) "Chưa có món đồ nào trong danh mục này." else "Không tìm thấy món đồ phù hợp với \"$query\"."
+            binding.tvEmpty.visibility = if (posts.isEmpty()) View.VISIBLE else View.GONE
+        }
+
+        viewModel.selectedCategoryId.observe(viewLifecycleOwner) { catId ->
+            setCatActive(binding.bgCatBooks, binding.icCatBooks, binding.tvCatBooks, catId == "books")
+            setCatActive(binding.bgCatTech, binding.icCatTech, binding.tvCatTech, catId == "tech")
+            setCatActive(binding.bgCatDorm, binding.icCatDorm, binding.tvCatDorm, catId == "dorm")
+            setCatActive(binding.bgCatPersonal, binding.icCatPersonal, binding.tvCatPersonal, catId == "study")
+            setCatActive(binding.bgCatAll, binding.icCatAll, binding.tvCatAll, catId == null)
+        }
+        viewModel.syncVersion.observe(viewLifecycleOwner) {
+            viewModel.loadPosts()
+        }
 
         binding.btnCreatePost.setOnClickListener {
             startActivity(Intent(requireContext(), CreatePostActivity::class.java))
@@ -99,17 +107,18 @@ class HomeFragment : Fragment() {
         binding.catPersonal.setOnClickListener { selectCategory("study") }
         binding.catAll.setOnClickListener { selectCategory(null) }
 
-        selectCategory(selectedCategoryId)
+        // Initial load
+        viewModel.loadPosts()
     }
 
     override fun onResume() {
         super.onResume()
-        if (_binding != null && ::adapter.isInitialized) loadPosts()
+        if (_binding != null && ::adapter.isInitialized) viewModel.loadPosts()
     }
 
     private fun performHomeSearch() {
-        appliedQuery = binding.edtHomeSearch.text?.toString()?.trim().orEmpty()
-        loadPosts()
+        val query = binding.edtHomeSearch.text?.toString()?.trim().orEmpty()
+        viewModel.setSearchQuery(query)
 
         // Dong ban phim de nguoi dung xem ket qua ngay ben duoi.
         val keyboard = requireContext()
@@ -140,13 +149,7 @@ class HomeFragment : Fragment() {
     }
 
     private fun selectCategory(catId: String?) {
-        selectedCategoryId = catId
-        setCatActive(binding.bgCatBooks, binding.icCatBooks, binding.tvCatBooks, catId == "books")
-        setCatActive(binding.bgCatTech, binding.icCatTech, binding.tvCatTech, catId == "tech")
-        setCatActive(binding.bgCatDorm, binding.icCatDorm, binding.tvCatDorm, catId == "dorm")
-        setCatActive(binding.bgCatPersonal, binding.icCatPersonal, binding.tvCatPersonal, catId == "study")
-        setCatActive(binding.bgCatAll, binding.icCatAll, binding.tvCatAll, catId == null)
-        loadPosts()
+        viewModel.selectCategory(catId)
     }
 
     private fun setCatActive(bg: View, icon: ImageView, label: TextView, active: Boolean) {
@@ -161,44 +164,8 @@ class HomeFragment : Fragment() {
         label.setTextColor(if (active) blue else gray)
     }
 
-    private fun loadPosts() {
-        val searchTerm = normalizeText(appliedQuery)
-        val list = AppDataStore.posts
-            .filter { it.postStatus == PostStatus.AVAILABLE }
-            .filter { selectedCategoryId == null || it.categoryId == selectedCategoryId }
-            .filter {
-                searchTerm.isEmpty() ||
-                    normalizeText(it.title).contains(searchTerm) ||
-                    normalizeText(it.description).contains(searchTerm)
-            }
-            .sortedByDescending { it.createdAt }
-
-        adapter.updateData(list)
-        binding.tvHomeSectionTitle.text = if (searchTerm.isEmpty()) {
-            "Tin mới đăng"
-        } else {
-            "Kết quả tìm kiếm (${list.size})"
-        }
-        binding.tvEmpty.text = if (searchTerm.isEmpty()) {
-            "Chưa có món đồ nào trong danh mục này."
-        } else {
-            "Không tìm thấy món đồ phù hợp với \"$appliedQuery\"."
-        }
-        binding.tvEmpty.visibility = if (list.isEmpty()) View.VISIBLE else View.GONE
-    }
-
-    private fun normalizeText(input: String): String {
-        return Normalizer.normalize(input.trim(), Normalizer.Form.NFD)
-            .replace(Regex("\\p{M}+"), "")
-            .replace('đ', 'd')
-            .replace('Đ', 'D')
-            .lowercase(Locale.ROOT)
-    }
-
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
-        outState.putString(STATE_APPLIED_QUERY, appliedQuery)
-        outState.putString(STATE_CATEGORY_ID, selectedCategoryId)
         outState.putString(STATE_TYPED_QUERY, _binding?.edtHomeSearch?.text?.toString())
     }
 
