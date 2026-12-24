@@ -14,7 +14,7 @@
 
 - **Nền tảng:** Android (`minSdk = 24`, `compileSdk = 37`, `targetSdk = 37`), Kotlin, Java 11, Gradle Kotlin DSL.
 - **Kiến trúc:** **MVVM (Model – View – ViewModel) + Repository Pattern** với luồng dữ liệu một chiều:
-  `UI (Activity / Fragment / Adapter) → ViewModel (LiveData) → Repository → Local Data Source`
+  `UI (Activity / Fragment / Adapter) → ViewModel (LiveData) → Repository → Local / Firebase Data Source`
 - **Giao diện:** Material Design 3, XML Layout, **View Binding 100%** (không sử dụng `findViewById`), Glide 4.16.0.
 - **Lưu trữ dữ liệu & Đồng bộ nhiều thiết bị (Phương án B):** Tích hợp **Firebase Authentication + Cloud Firestore (bật Offline Persistence + Realtime Sync) + Firebase Storage** (`data/remote/`), đồng thời hỗ trợ chế độ demo Local (`AppDataStore` + `SharedPreferences`) **chỉ khi chọn tường minh** `-PcampusshareBackend=local`; build Firebase mặc định yêu cầu `app/google-services.json`. Kèm bộ Security Rules (`docs/firebase/firestore.rules`, `docs/firebase/storage.rules`, `docs/firebase/FIREBASE_SETUP.md`) và lược đồ SQL tham chiếu (`docs/database/schema.sql`, `docs/database/seed.sql`).
 - **Gói mã nguồn chính (`com.example.baocaocuoiky`):**
@@ -38,7 +38,7 @@
 - **Android SDK Platform 37** và máy ảo Emulator API 26 trở lên (khuyến nghị API 35/36) hoặc điện thoại Android thật.
 
 ### Các bước chạy trên Android Studio
-1. Giải nén thư mục mã nguồn (hoặc `git clone -b merge-baocaocuoiky https://github.com/dpquang-minton27/CampusShare.git`).
+1. Giải nén thư mục mã nguồn (hoặc `git clone -b main https://github.com/dpquang-minton27/CampusShare.git`).
 2. Mở Android Studio → chọn **File → Open** → chọn thư mục dự án chứa tệp `settings.gradle.kts`.
 3. Mặc định Gradle chọn Firebase: chép tệp `google-services.json` từ Firebase Console vào `app/google-services.json`. Muốn chạy không có Firebase, chọn `-PcampusshareBackend=local` cho bản Debug theo `docs/firebase/FIREBASE_SETUP.md`.
 4. Chờ **Gradle Sync** hoàn tất, chọn máy ảo Emulator (hoặc thiết bị Android qua USB Debugging) và nhấn **Run ▶**.
@@ -65,15 +65,15 @@ firebase emulators:exec --project demo-campusshare-p0-test --only firestore "npm
 
 ## 3. Tài khoản Demo tích hợp sẵn (Student & Admin)
 
-**Chỉ dùng các tài khoản dưới đây khi build Local Demo.** Firebase Authentication không tự có các tài khoản mẫu này; phải tạo người dùng đúng UID tương ứng trong Firebase Auth và `users/{uid}` trước khi đăng nhập. Không dùng mật khẩu demo cho môi trường thật.
+Chỉ sử dụng dữ liệu mẫu khi build **Local Debug**. Tài khoản thử nghiệm được định nghĩa trong fixture của `AppDataStore`; không công khai thông tin đăng nhập trong README. Firebase Authentication yêu cầu tài khoản riêng đã xác minh email và quyền Admin do người quản trị cấp, không dùng thông tin demo cho Firebase thật.
 
-| Vai trò | Email đăng nhập | Mật khẩu | Ghi chú kiểm thử |
-| :--- | :--- | :--- | :--- |
-| **Sinh viên (`u1`)** | `2415141122119@sv.ute.udn.vn` | `123456` | Nguyễn Tấn Thắng (130đ), có sẵn bài `p4` đang có 2 yêu cầu chờ duyệt |
-| **Sinh viên (`u2`)** | `minhthuk25@sv.ute.udn.vn` | `123456` | Minh Thư (85đ), kiểm thử tách biệt Yêu thích theo tài khoản |
-| **Sinh viên (`u3`)** | `trananhk24@sv.ute.udn.vn` | `123456` | Trần Anh (120đ), đã gửi yêu cầu nhận đồ tới bài `p4` |
-| **SV bị khóa (`u_locked`)** | `2315053122045@sv.ute.udn.vn` | `123456` | Lê Văn Hoàng (`isLocked = true`), kiểm thử chặn đăng nhập & mở khóa |
-| **Quản trị viên (`admin1`)** | `admin@ute.udn.vn` | `admin123` | Phòng CTSV: duyệt bài chờ duyệt (`p_pending_1`), gỡ bài, khóa/mở khóa SV |
+| Vai trò mẫu | Mục đích kiểm thử |
+| :--- | :--- |
+| Sinh viên (`u1`) | Bài đăng và yêu cầu chờ duyệt |
+| Sinh viên (`u2`) | Kiểm thử tách biệt Yêu thích theo tài khoản |
+| Sinh viên (`u3`) | Kiểm thử gửi yêu cầu nhận đồ |
+| Sinh viên bị khóa (`u_locked`) | Kiểm thử chặn đăng nhập và mở khóa |
+| Quản trị viên (`admin1`) | Duyệt, gỡ bài và khóa/mở khóa tài khoản |
 
 ---
 
@@ -85,3 +85,13 @@ Bộ kiểm thử trong `app/src/test/java/com/example/baocaocuoiky/CampusShareM
 - Tách biệt danh sách Yêu thích theo `userId` và kiểm tra bài tồn tại trước khi lưu yêu thích.
 - Phê duyệt yêu cầu trả về `Boolean`, cộng `+20 Điểm Sống Xanh` đúng 1 lần, giới hạn lời nhắn `1..200` ký tự, phân quyền xem liên hệ chỉ cho 2 bên giao dịch `ACCEPTED`.
 - Khôi phục phiên chặt chẽ (`SessionRepository.resolveSession`), tạo bài + cộng `+10` điểm nguyên tử chống trùng `postId`, và chặn sinh viên thường gọi thao tác Admin.
+
+---
+
+## 5. Quản lý Git và minh chứng đóng góp
+
+- **`main`**: mã nguồn tích hợp cuối kỳ, dùng để clone, build và chấm bài. Bản ứng dụng trước khi hợp nhất hồ sơ phát triển: commit [`38b7b28`](https://github.com/dpquang-minton27/CampusShare/commit/38b7b28fa2cb21df0ddd5fcfbc7dfb407fea0f22) (PR #7).
+- **`develop`**: lịch sử phát triển BC1–BC3; giữ nguyên commit [`9275b2b`](https://github.com/dpquang-minton27/CampusShare/commit/9275b2baac49bfac26c221f63286d46979a01134). Mã ở mốc này thuộc cấu trúc Android cũ, không phải bản build cuối kỳ.
+- [Minh chứng kỹ thuật và lịch sử đóng góp](docs/history/README.md): tài liệu bàn giao BC2/BC3 gốc được tích hợp cùng lịch sử commit của `develop`. Mã ứng dụng, cấu hình build, Firebase Rules và bộ test hiện hành trên `main` giữ nguyên.
+- Các nhánh thử nghiệm audit/Codex đã lưu bằng [Git Tag](https://github.com/dpquang-minton27/CampusShare/tags). Không merge nguyên bản thử nghiệm vào bản nộp; các kết quả CI của snapshot khác không được coi là kiểm thử lại bản cuối kỳ.
+- [GitHub Contributors](https://github.com/dpquang-minton27/CampusShare/graphs/contributors) thống kê các commit không phải merge trên `main`, không phải tỷ lệ đóng góp cá nhân. Phân công được đối chiếu theo báo cáo nhóm, commit, tài liệu bàn giao và Trello.
