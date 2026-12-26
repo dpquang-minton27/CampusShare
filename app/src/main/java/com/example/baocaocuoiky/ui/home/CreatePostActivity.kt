@@ -71,6 +71,11 @@ class CreatePostActivity : AppCompatActivity() {
                         "location" -> binding.edtLocation.error = result.message
                         "description" -> binding.edtDescription.error = result.message
                         "exchangeNote" -> binding.edtExchangeNote.error = result.message
+                        "contact" -> Toast.makeText(
+                            this,
+                            result.message,
+                            Toast.LENGTH_LONG
+                        ).show()
                     }
                 }
                 is CreatePostResult.Error -> {

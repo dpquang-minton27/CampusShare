@@ -57,16 +57,25 @@ class CreatePostViewModel(application: Application) : AndroidViewModel(applicati
             return
         }
 
-        if (title.trim().length < 3) {
-            _createResult.value = CreatePostResult.ValidationError("title", "Tên món đồ phải từ 3 ký tự!")
+        val validation = PostInputValidator.validate(
+            title,
+            description,
+            currentUser.phone
+        )
+
+        if (validation != null) {
+            _createResult.value = CreatePostResult.ValidationError(
+                validation.first,
+                validation.second
+            )
             return
         }
+
         if (location.trim().isBlank()) {
-            _createResult.value = CreatePostResult.ValidationError("location", "Nhập địa điểm giao nhận!")
-            return
-        }
-        if (description.trim().length < 5) {
-            _createResult.value = CreatePostResult.ValidationError("description", "Mô tả tối thiểu 5 ký tự!")
+            _createResult.value = CreatePostResult.ValidationError(
+                "location",
+                "Nhập địa điểm giao nhận!"
+            )
             return
         }
         if (postType == PostType.EXCHANGE && exchangeNote.trim().isBlank()) {
@@ -103,7 +112,7 @@ class CreatePostViewModel(application: Application) : AndroidViewModel(applicati
                     ownerId = currentUser.userId,
                     ownerName = currentUser.fullName,
                     ownerClass = currentUser.className,
-                    ownerPhone = currentUser.phone,
+                    ownerPhone = currentUser.phone.trim(),
                     categoryId = normalizedCategory,
                     categoryName = categoryName,
                     title = title.trim(),
